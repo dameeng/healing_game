@@ -262,6 +262,22 @@ input[type=checkbox] { accent-color:var(--berry); width:22px; height:22px; flex:
 .bag-item .ds { grid-column:1/-1; font-size:12px; color:var(--ink-soft); line-height:1.45; }
 .bag-item.unknown .ico { filter:grayscale(1) brightness(.7); opacity:.35; }
 .dex { font-family:var(--display); font-size:14px; color:var(--berry); font-variant-numeric:tabular-nums; }
+/* 가방: 아래로 길게 내리지 않고 옆으로 넓게 펼쳐요 (칸마다 작은 카드, 누르면 아래에 설명) */
+#bag .sheet { width:min(1180px,100%); }
+#bagBody { display:block !important; columns:220px 5; column-gap:12px; }
+#bagBody .set-sec { break-inside:avoid; margin:0 0 10px; }
+#bagBody .set-sec h3 { margin-top:0; }
+#bag .bag-grid { grid-template-columns:repeat(auto-fill,minmax(96px,1fr)); gap:5px; }
+#bag .bag-item { padding:6px 8px; gap:2px 8px; cursor:pointer; border:2px solid transparent; }
+#bag .bag-item.on { border-color:var(--berry); }
+#bag .bag-item .nm { font-size:13px; line-height:1.2; overflow-wrap:anywhere; }
+#bag .bag-item .ct { font-size:11px; }
+.bag-detail { display:flex; align-items:center; gap:10px; min-height:44px; padding:8px 12px; border-radius:12px; background:var(--slot); font-size:13px; color:var(--ink-soft); }
+.bag-detail b { font-family:var(--display); font-weight:400; font-size:15px; color:var(--ink); }
+.bag-detail .grow { flex:1; min-width:0; }
+/* 가구점 */
+.stock-time { font-size:13px; color:var(--ink-soft); }
+.shop-row .deal { display:inline-block; font-size:11px; color:#fff; background:var(--berry); border-radius:999px; padding:0 7px; margin-left:6px; vertical-align:1px; }
 
 #start { position:fixed; inset:0; z-index:10; display:grid; place-items:center; background:var(--scrim);
   padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px)); }
@@ -340,7 +356,17 @@ body:not(.touch) .touch-only { display:none; }
       <button class="tab" data-btab="all" role="tab">전체 도감</button>
     </div>
     <div id="bagBody" style="display:grid;gap:8px"></div>
+    <div class="bag-detail" id="bagDetail">아이템을 누르면 여기에 설명이 나와요</div>
     <div class="row"><button class="btn primary" id="bagClose">닫기</button></div>
+  </div>
+</div>
+
+<div id="furni" class="modal" hidden>
+  <div class="sheet wide" role="dialog" aria-labelledby="furniTitle">
+    <div class="sheet-head"><h2 id="furniTitle">판다네 가구점</h2><span class="coins" id="furniCoins">0코인</span></div>
+    <p id="furniNote"></p>
+    <div id="furniList" style="display:grid;gap:8px"></div>
+    <div class="row"><button class="btn primary" id="furniClose">닫기</button></div>
   </div>
 </div>
 
@@ -386,8 +412,8 @@ body:not(.touch) .touch-only { display:none; }
 
 <div id="tiers" class="modal" hidden>
   <div class="sheet wide" role="dialog" aria-labelledby="tierTitle">
-    <div class="sheet-head"><h2 id="tierTitle">어느 야생으로 갈까요?</h2><span class="dex" id="tierLv"></span></div>
-    <p>레벨 10, 20, 30마다 더 위험한 야생이 열려요. 위험할수록 몬스터가 세지만 전리품과 코인을 훨씬 많이 줘요.</p>
+    <div class="sheet-head"><h2 id="tierTitle">배를 타고 어디로 갈까요?</h2><span class="dex" id="tierLv"></span></div>
+    <p>레벨 10, 20, 30마다 더 먼 섬에 갈 수 있어요. 멀수록 몬스터가 세지만 전리품과 코인을 훨씬 많이 줘요. 섬에서 돌아올 때는 섬의 포탈이나 귀환 두루마리를 쓰면 항구로 돌아와요.</p>
     <div id="tierList" style="display:grid;gap:8px"></div>
     <div class="row"><button class="btn" id="tierClose">마을에 남기</button></div>
   </div>
@@ -485,10 +511,14 @@ const actionLabel = a => (ACTIONS.find(x => x[0] === a) || [a, a])[1];
 // ============================================================
 // 세계 상수: 블록, 아이템, 도구, 가격, 제작법
 // ============================================================
-// 세계마다 크기가 달라요: 마을은 64×64, 야생은 112×112에 땅속이 깊어요
-const DIMS = {village:{W:64, D:64, H:28, SEA:4.6}, wild:{W:112, D:112, H:64, SEA:32.6}};
-let W = 64, D = 64, H = 28, SEA = 4.6;
-function setDims(name){ const d = DIMS[name]; W = d.W; D = d.D; H = d.H; SEA = d.SEA; }
+// 세계마다 크기가 달라요: 마을은 64×64, 야생은 한 번에 128×128만큼 들고 다녀요 (땅속이 깊어요)
+// 평온한 야생은 끝이 없어요: 걸어가는 쪽으로 '창'이 따라 움직이고, 새 땅을 그때그때 만들어요
+// (가로·세로 크기는 2의 거듭제곱이라야 해요. 좌표를 빙글빙글 돌려 쓰기 때문이에요)
+const DIMS = {village:{W:64, D:64, H:28, SEA:4.6}, wild:{W:128, D:128, H:64, SEA:32.6}};
+let W = 64, D = 64, H = 28, SEA = 4.6, MW = 63, MD = 63;
+// 지금 들고 있는 창의 왼쪽 위 좌표 (마을과 섬은 항상 0, 끝없는 야생에서는 움직여요)
+let OX = 0, OZ = 0;
+function setDims(name){ const d = DIMS[name]; W = d.W; D = d.D; H = d.H; SEA = d.SEA; MW = W-1; MD = D-1; }
 const REACH = 5.5, SAVE_KEY = 'blockvillage-v1';
 const EYE = 1.5, PR = .3, PH = 1.62, VR = .28, VH = 1.4;
 let MAXHP = 10;   // 레벨 5마다 하트 +1
@@ -499,10 +529,11 @@ const xpNeed = lv => 10 + lv*8;
 const MAX_LEVEL = 50;
 // 야생 난이도: lv(열리는 레벨), hp·dmg(몬스터 체력·공격력 배수), drop(전리품 배수), coin(코인 배수), xp(경험치 배수), cap(몬스터 수), ore(광석 양 배수)
 const TIERS = [
-  {name:'평온한 야생', short:'평온', lv:1,  hp:1,   dmg:1,   drop:1,   coin:1,  xp:1,   cap:6,  ore:1,   desc:'처음 가는 야생. 몬스터가 약해요.', color:'#3fa477'},
-  {name:'거친 야생',   short:'거친', lv:10, hp:1.7, dmg:1.5, drop:1.6, coin:2.5, xp:1.7, cap:8,  ore:1.3, desc:'몬스터가 더 세고 많아요. 금 주괴가 가끔 떨어져요.', color:'#d08a00'},
-  {name:'위험한 야생', short:'위험', lv:20, hp:2.6, dmg:2,   drop:2.2, coin:5,  xp:2.6, cap:10, ore:1.6, desc:'강한 몬스터가 몰려와요. 수정이 떨어지기도 해요.', color:'#e5484d'},
-  {name:'혼돈의 야생', short:'혼돈', lv:30, hp:3.8, dmg:3,   drop:3,   coin:10, xp:3.6, cap:12, ore:2,   desc:'가장 위험한 곳. 보상도 최고예요.', color:'#8a5cd6'},
+  // 0번은 북쪽 문·포탈로 가는 끝없는 야생, 1~3번은 항구에서 배를 타고 가는 레벨 섬이에요
+  {name:'평온한 야생', short:'평온', lv:1,  hp:1,   dmg:1,   drop:1,   coin:1,  xp:1,   cap:6,  ore:1,   desc:'끝없이 이어지는 야생. 몬스터가 약해요.', color:'#3fa477'},
+  {name:'거친 바람섬', short:'거친', lv:10, hp:1.7, dmg:1.5, drop:1.6, coin:2.5, xp:1.7, cap:8,  ore:1.3, desc:'몬스터가 더 세고 많아요. 금 주괴가 가끔 떨어져요.', color:'#d08a00'},
+  {name:'불꽃 암초섬', short:'위험', lv:20, hp:2.6, dmg:2,   drop:2.2, coin:5,  xp:2.6, cap:10, ore:1.6, desc:'강한 몬스터가 몰려와요. 수정이 떨어지기도 해요.', color:'#e5484d'},
+  {name:'혼돈의 섬',   short:'혼돈', lv:30, hp:3.8, dmg:3,   drop:3,   coin:10, xp:3.6, cap:12, ore:2,   desc:'가장 위험한 곳. 보상도 최고예요.', color:'#8a5cd6'},
 ];
 // 몬스터별 기본 경험치와 코인
 const MOB_XP = {slime:8, zombie:12, spider:12, skeleton:15, golem:35, wisp:28};
@@ -587,6 +618,53 @@ const INFO = {
 // 손에 들고 놓을 수 있는 블록
 const PLACEABLE = new Set([DIRT, SAND, STONE, DEEPSTONE, WOOD, LEAF, PLANK, BRICK, LANTERN, FLOWER, GLASS, WORKBENCH, ROOF]);
 const isBlockItem = t => PLACEABLE.has(t);
+
+// ============================================================
+// 가구: 한 칸짜리 작은 블록. 놓을 때 나를 바라보도록 돌아가요
+// parts: [x0,y0,z0, x1,y1,z1, 색] (칸 안의 0~1 좌표, 앞쪽이 z=1)
+// how: 'bench' = 제작대에서 만들어요, 'shop' = 가구점에서만 팔아요
+// ============================================================
+const BED = 160, RUG = 167;
+const FURN = [
+  {id:160, name:'침대', c:'#ff9fb8', how:'bench', price:90, desc:'밤에 바라보고 우클릭(E)하면 아침까지 푹 잘 수 있어요.', parts:[
+    [0,0,0,1,.3,1,'#a0714b'], [.05,.3,.05,.95,.44,.95,'#ffffff'], [.04,.33,.36,.96,.5,.97,'#ff9fb8'], [.15,.44,.08,.85,.58,.32,'#fff7f0'], [0,.3,0,1,.86,.08,'#8a5d3b']]},
+  {id:161, name:'나무 탁자', c:'#c48a55', how:'bench', price:50, desc:'방 가운데 두기 좋은 튼튼한 탁자.', parts:[
+    [0,.72,0,1,.84,1,'#c48a55'], [.06,0,.06,.18,.72,.18,'#a0714b'], [.82,0,.06,.94,.72,.18,'#a0714b'], [.06,0,.82,.18,.72,.94,'#a0714b'], [.82,0,.82,.94,.72,.94,'#a0714b']]},
+  {id:162, name:'나무 의자', c:'#e8bb82', how:'bench', price:30, desc:'탁자 옆에 놓으면 딱 좋아요.', parts:[
+    [.18,.42,.18,.82,.52,.82,'#e8bb82'], [.18,.52,.14,.82,1,.24,'#c48a55'], [.2,0,.2,.3,.42,.3,'#a0714b'], [.7,0,.2,.8,.42,.3,'#a0714b'], [.2,0,.7,.3,.42,.8,'#a0714b'], [.7,0,.7,.8,.42,.8,'#a0714b']]},
+  {id:163, name:'책장', c:'#8a5d3b', how:'bench', price:80, desc:'알록달록한 책이 가득 꽂혀 있어요.', parts:[
+    [0,0,0,1,1,.56,'#8a5d3b'], [.06,.08,.5,.32,.44,.6,'#e5484d'], [.34,.08,.5,.52,.4,.6,'#7fb8ff'], [.54,.08,.5,.94,.44,.6,'#3fa477'],
+    [.06,.55,.5,.4,.92,.6,'#ffd36e'], [.42,.55,.5,.62,.88,.6,'#c7a6ff'], [.64,.55,.5,.94,.92,.6,'#ff9fb8']]},
+  {id:164, name:'화분', c:'#d9844a', how:'bench', price:40, desc:'초록 잎이 방을 환하게 해 줘요.', parts:[
+    [.3,0,.3,.7,.35,.7,'#d9844a'], [.33,.3,.33,.67,.36,.67,'#6b4b3a'], [.45,.35,.45,.55,.62,.55,'#5fae5a'], [.24,.56,.24,.76,.88,.76,'#84cc7c'], [.36,.82,.36,.64,1,.64,'#9fdc8a']]},
+  {id:165, name:'푹신한 소파', c:'#7fb8ff', how:'shop', price:140, desc:'앉으면 일어나기 싫어지는 소파.', parts:[
+    [0,0,.1,1,.4,.95,'#6aa3ea'], [.1,.4,.3,.9,.52,.95,'#9cc8ff'], [0,.4,.05,1,.96,.3,'#7fb8ff'], [0,.4,.25,.12,.72,.95,'#7fb8ff'], [.88,.4,.25,1,.72,.95,'#7fb8ff']]},
+  {id:166, name:'스탠드 조명', c:'#ffe9a3', how:'shop', price:80, glow:true, desc:'밤이 되면 따뜻하게 빛나요.', parts:[
+    [.35,0,.35,.65,.06,.65,'#555560'], [.47,.06,.47,.53,.74,.53,'#555560'], [.26,.72,.26,.74,1,.74,'#ffe9a3']]},
+  {id:167, name:'동그란 러그', c:'#ffb3c6', how:'shop', price:60, desc:'바닥에 깔면 위로 지나갈 수 있어요.', parts:[
+    [0,0,0,1,.05,1,'#ffb3c6'], [.18,.05,.18,.82,.07,.82,'#ffd6e2']]},
+  {id:168, name:'괘종시계', c:'#8a5d3b', how:'shop', price:150, desc:'째깍째깍, 시간을 알려 주는 키 큰 시계.', parts:[
+    [.2,0,.25,.8,1,.75,'#8a5d3b'], [.27,.62,.74,.73,.95,.78,'#fff7d6'], [.49,.72,.78,.51,.9,.8,'#2d2a2a'], [.46,.18,.74,.54,.5,.77,'#f5d061']]},
+  {id:169, name:'냉장고', c:'#eef3f7', how:'shop', price:200, desc:'시원한 간식이 잔뜩 들어 있을 것 같아요.', parts:[
+    [.1,0,.1,.9,1,.9,'#eef3f7'], [.1,.6,.9,.9,.62,.92,'#c9d3df'], [.74,.3,.9,.8,.55,.95,'#9aa0aa'], [.74,.68,.9,.8,.9,.95,'#9aa0aa']]},
+  {id:170, name:'텔레비전', c:'#2d2a2a', how:'shop', price:250, desc:'오늘의 날씨는 맑음!', parts:[
+    [.1,0,.3,.9,.3,.7,'#8a5d3b'], [.04,.3,.42,.96,.86,.58,'#2d2a2a'], [.1,.36,.58,.9,.8,.6,'#5fd8ff']]},
+  {id:171, name:'피아노', c:'#2d2a2a', how:'shop', price:420, desc:'뚱땅뚱땅, 마을 최고의 연주자가 되어 봐요.', parts:[
+    [0,.2,.05,1,.95,.6,'#2d2a2a'], [0,.48,.6,1,.56,.92,'#2d2a2a'], [.04,.56,.62,.96,.6,.9,'#ffffff'],
+    [.15,.6,.62,.2,.63,.78,'#2d2a2a'], [.3,.6,.62,.35,.63,.78,'#2d2a2a'], [.55,.6,.62,.6,.63,.78,'#2d2a2a'], [.7,.6,.62,.75,.63,.78,'#2d2a2a'],
+    [.05,0,.1,.12,.2,.2,'#2d2a2a'], [.88,0,.1,.95,.2,.2,'#2d2a2a']]},
+  {id:172, name:'곰 인형', c:'#c99a6e', how:'shop', price:70, desc:'꼭 안아 주고 싶은 곰 인형.', parts:[
+    [.3,0,.35,.7,.4,.7,'#c99a6e'], [.32,.38,.38,.68,.72,.7,'#c99a6e'], [.28,.66,.48,.4,.8,.58,'#c99a6e'], [.6,.66,.48,.72,.8,.58,'#c99a6e'],
+    [.43,.46,.7,.57,.56,.74,'#f0d2ae'], [.38,.6,.7,.43,.65,.72,'#2d2a2a'], [.57,.6,.7,.62,.65,.72,'#2d2a2a']]},
+  {id:173, name:'어항', c:'#9fd8ff', how:'shop', price:110, desc:'작은 금붕어가 살랑살랑 헤엄쳐요.', parts:[
+    [.15,0,.15,.85,.4,.85,'#a0714b'], [.2,.4,.2,.8,.86,.8,'#bfe7ff'], [.22,.42,.22,.78,.5,.78,'#f4e3ad'], [.4,.58,.79,.6,.68,.81,'#ff9a3a']]},
+  {id:174, name:'옷장', c:'#c48a55', how:'shop', price:160, desc:'옷이 많아도 걱정 없어요.', parts:[
+    [0,0,.15,1,1,.85,'#c48a55'], [.49,.05,.85,.51,.95,.87,'#8a5d3b'], [.4,.45,.85,.45,.6,.9,'#f5d061'], [.55,.45,.85,.6,.6,.9,'#f5d061']]},
+  {id:175, name:'별빛 무드등', c:'#c7a6ff', how:'shop', price:300, glow:true, rare:true, desc:'저녁과 새벽에만 가끔 들어오는 귀한 무드등.', parts:[
+    [.3,0,.3,.7,.2,.7,'#c7a6ff'], [.33,.2,.33,.67,.56,.67,'#ffe07a'], [.44,.56,.44,.56,.66,.56,'#ffe07a']]},
+];
+const FURN_BY = {}; for (const F of FURN){ FURN_BY[F.id] = F; INFO[F.id] = {name:F.name, c:F.c, drop:F.id, kind:'furn', desc:F.desc}; PLACEABLE.add(F.id); }
+const isFurn = b => !!FURN_BY[b];
 
 // 도구 성능: kind(종류), tier(등급), dmg(공격력)
 const TOOL = {
@@ -692,11 +770,13 @@ const HARD = {
   [COAL_ORE]:{hp:5, tool:'pick', need:1}, [COPPER_ORE]:{hp:6, tool:'pick', need:2}, [DEEPSTONE]:{hp:7, tool:'pick', need:2},
   [IRON_ORE]:{hp:7, tool:'pick', need:3}, [GOLD_ORE]:{hp:8, tool:'pick', need:4}, [CRYSTAL_ORE]:{hp:10, tool:'pick', need:5},
 };
+for (const F of FURN) HARD[F.id] = {hp:1.5, tool:'axe'};
 
 const SELL = {[SARDINE]:12, [BREAM]:35, [GOLDFISH]:160, [MINNOW]:10, [TROUT]:45, [BOOT]:1,
   [BUTTERFLY]:18, [LADYBUG]:22, [FIREFLY]:50, [SLIME]:15, [BONE]:12, [SILK]:14, [SOUL]:40,
   [WOOD]:4, [PLANK]:1, [STONE]:2, [DEEPSTONE]:3, [SAND]:1, [LEAF]:1, [FLOWER]:4, [BRICK]:4, [GLASS]:4, [LANTERN]:6, [ROOF]:3,
   [COAL]:3, [COPPER_ORE]:8, [COPPER]:14, [IRON_ORE]:16, [IRON]:28, [GOLD_ORE]:30, [GOLD]:48, [CRYSTAL]:90};
+for (const F of FURN) SELL[F.id] = Math.floor(F.price/2);
 const BUY = [[PLANK,4], [BRICK,8], [GLASS,8], [ROOF,6], [LANTERN,15], [FLOWER,6], [SAND,2], [COAL,6], [RECALL,40], [ROD,60], [NET,60], [WSWORD,40], [weaponId('bow',1),55], [weaponId('staff',1),70]];
 const DEX = [SARDINE, BREAM, GOLDFISH, BOOT, MINNOW, TROUT, BUTTERFLY, LADYBUG, FIREFLY];
 
@@ -721,6 +801,12 @@ BENCH_RECIPES.push(
   {out:GLASS, n:1, need:{[SAND]:2}},
   {out:ROOF, n:2, need:{[BRICK]:1, [PLANK]:1}},
   {out:LANTERN, n:2, need:{[PLANK]:1, [COAL]:1}},
+  {sec:'가구 (더 많은 가구는 마을 가구점에서)'},
+  {out:160, n:1, need:{[PLANK]:3, [LEAF]:3}},
+  {out:161, n:1, need:{[PLANK]:4}},
+  {out:162, n:1, need:{[PLANK]:2, [STICK]:2}},
+  {out:163, n:1, need:{[PLANK]:5, [LEAF]:1}},
+  {out:164, n:1, need:{[BRICK]:1, [DIRT]:1, [FLOWER]:1}},
 );
 // 대장간: 제련(광석+석탄 → 주괴), 제작(주괴로 무기·도구), 강화(+1 ~ +5)
 const SMELT = [
@@ -848,15 +934,16 @@ const maxTier = () => TIERS.reduce((m, T, i) => level >= T.lv ? i : m, 0);
 let day = 0, wildDay = -1, wildSeed = 1, dayT = .05, daylight = 1, dirty = true, hp = MAXHP;
 let flags = {};
 
-const idx = (x,y,z) => x + z*W + y*W*D;
-const inB = (x,y,z) => x>=0 && x<W && z>=0 && z<D && y>=0 && y<H;
+const idx = (x,y,z) => (x & MW) + (z & MD)*W + y*W*D;
+const inB = (x,y,z) => x>=OX && x<OX+W && z>=OZ && z<OZ+D && y>=0 && y<H;
 const get = (x,y,z) => inB(x,y,z) ? world[idx(x,y,z)] : AIR;
 // 블록을 바꾸면 그 자리만 다시 그려요 (큰 지도에서도 빠르게)
 let pending = [], flowerDirty = false;
-const put = (x,y,z,v) => { if (inB(x,y,z)) { const c = idx(x,y,z); if (world[c] === FLOWER || v === FLOWER) flowerDirty = true; world[c] = v; pending.push(x,y,z); } };
+const put = (x,y,z,v) => { if (inB(x,y,z)) { const c = idx(x,y,z); if (world[c] === FLOWER || v === FLOWER) flowerDirty = true; world[c] = v; pending.push(x,y,z); if (curWorld === 'wild') touchedCols[(x & MW) + (z & MD)*W] = 1; } };
 const isWaterB = b => b === WATER || b === FALL;
-const opaque = b => b !== AIR && b !== FLOWER && b !== WATER && b !== FALL && b !== GLASS;
-const solid = b => opaque(b) || b === GLASS;
+// 가구는 칸을 다 채우지 않아서 옆 블록을 가리지 않아요 (러그는 밟고 지나갈 수 있어요)
+const opaque = b => b !== AIR && b !== FLOWER && b !== WATER && b !== FALL && b !== GLASS && !FURN_BY[b];
+const solid = b => opaque(b) || b === GLASS || (!!FURN_BY[b] && b !== RUG);
 function setC(x,y,z,v){ if (inB(x,y,z)) world[idx(x,y,z)] = v; }
 function clearAbove(X,Z,level){ for (let y=level+1; y<H; y++) if (inB(X,y,Z) && get(X,y,Z) !== AIR) setC(X,y,Z,AIR); }
 function bedTop(x,z){ for (let y=H-1; y>=0; y--){ const b = get(x,y,z); if (solid(b) || b === WATER) return y+1; } return 0; }
@@ -918,7 +1005,7 @@ function tree(x, h, z, R){
 }
 
 function genVillage(ownedList){
-  const prev = world; setDims('village'); world = new Uint8Array(W*H*D);
+  const prev = world, pox = OX, poz = OZ; setDims('village'); world = new Uint8Array(W*H*D); OX = OZ = 0;
   const R = rng(777);
   for (let z=0; z<D; z++) for (let x=0; x<W; x++){
     for (let y=0; y<6; y++) setC(x,y,z, y===5 ? GRASS : y===4 ? DIRT : STONE);
@@ -960,7 +1047,31 @@ function genVillage(ownedList){
     if (PLOTS.some((p,i) => inPlotRect(x,z,i,1))) continue;
     if (hash2(x,z,99) < .05) setC(x,6,z,FLOWER);
   }
-  const out = world; world = prev; setDims(curWorld); return out;
+  buildGate(); buildHarbor(); buildFurniShop();
+  const out = world; world = prev; setDims(curWorld); OX = pox; OZ = poz; return out;
+}
+
+// 가구점: 광장 서쪽의 벽돌집. 안에 판다 주인과 구경용 가구가 있어요
+function buildFurniShop(){
+  buildHouse(5, 15, 9, 7, BRICK);
+  for (const [x,z,b] of [[6,16,168],[7,16,163],[11,16,165],[12,16,166],[6,19,172],[12,19,164],[8,19,167],[10,19,167]]) setC(x,6,z,b);
+}
+
+// 북쪽 문: 울타리를 열고 길을 내요. 이 문을 나서면 야생이에요
+function buildGate(){
+  for (let x=30; x<=33; x++){ for (let y=6; y<H; y++) setC(x,y,0,AIR); for (let z=0; z<8; z++) setC(x,5,z,PATH); }
+  for (const x of [29, 34]){ for (let y=6; y<=8; y++) setC(x,y,0,WOOD); setC(x,9,0,LANTERN); }
+  for (let x=29; x<=34; x++) setC(x,9,0, x === 29 || x === 34 ? LANTERN : PLANK);
+}
+// 남쪽 항구: 울타리를 열고 바다로 이어지는 물길과 부두를 만들어요. 배는 여기 묶여 있어요
+function buildHarbor(){
+  for (let x=24; x<=39; x++) for (let z=59; z<=63; z++){
+    for (let y=6; y<H; y++) setC(x,y,z,AIR);
+    if (x === 31 || x === 32){ setC(x,5,z,PLANK); setC(x,4,z,WOOD); setC(x,3,z,SAND); }
+    else { setC(x,5,z,AIR); setC(x,4,z,WATER); setC(x,3,z,SAND); }
+  }
+  for (let x=24; x<=39; x++) if (x < 30 || x > 33) setC(x,5,58,PATH);
+  for (const x of [30, 33]){ setC(x,5,63,PLANK); setC(x,6,63,WOOD); setC(x,7,63,LANTERN); }
 }
 
 // ============================================================
@@ -1011,7 +1122,7 @@ function depthZone(y){
 
 function genWild(s, tierIdx){
   const oreMul = TIERS[tierIdx || 0].ore;
-  const prev = world; setDims('wild'); world = new Uint8Array(W*H*D);
+  const prev = world, pox = OX, poz = OZ; setDims('wild'); world = new Uint8Array(W*H*D); OX = OZ = 0;
   const R = rng(s);
   MT = {x: Math.floor(W/2)-10, z: Math.floor(D/2)-16, R: 22};
   const base = Math.floor(SEA);
@@ -1211,8 +1322,159 @@ function genWild(s, tierIdx){
     if (h >= H || get(x,h-1,z)!==GRASS || get(x,h,z)!==AIR) continue;
     setC(x,h,z,FLOWER); made++;
   }
-  const out = world; world = prev; setDims(curWorld);
+  const out = world; world = prev; setDims(curWorld); OX = pox; OZ = poz;
   return {w:out, portal, lair};
+}
+
+// ============================================================
+// 끝없는 야생: 처음 섬 바깥의 땅을 그 자리에서 만들어요
+// 같은 야생(같은 씨앗)이면 같은 자리에 항상 같은 땅이 나와요
+// ============================================================
+let wildO = {x:0, z:0};          // 끝없는 야생에서 들고 있는 창의 위치
+let homeWild = null;             // 처음 만든 섬 (멀리 갔다 돌아오면 여기서 다시 채워요)
+const colCache = new Map();      // 내가 바꾼 기둥 "x,z" → 블록들 (창 밖으로 나가도 기억해요)
+const endless = () => curWorld === 'wild' && wildTier === 0;
+const isHomeCol = (x,z) => x >= 0 && x < DIMS.wild.W && z >= 0 && z < DIMS.wild.D;
+function hash3(a,b,c,s){ return hash2(a + Math.imul(c, 7919), b - Math.imul(c, 104729), s); }
+function noise3(x,y,z,s){
+  const xi=Math.floor(x), yi=Math.floor(y), zi=Math.floor(z), xf=x-xi, yf=y-yi, zf=z-zi;
+  const u=xf*xf*(3-2*xf), v=yf*yf*(3-2*yf), w=zf*zf*(3-2*zf);
+  const l = (a,b,t) => a + (b-a)*t;
+  const c00 = l(hash3(xi,yi,zi,s), hash3(xi+1,yi,zi,s), u), c10 = l(hash3(xi,yi+1,zi,s), hash3(xi+1,yi+1,zi,s), u);
+  const c01 = l(hash3(xi,yi,zi+1,s), hash3(xi+1,yi,zi+1,s), u), c11 = l(hash3(xi,yi+1,zi+1,s), hash3(xi+1,yi+1,zi+1,s), u);
+  return l(l(c00, c10, v), l(c01, c11, v), w);
+}
+// 바깥 땅의 높이: 큰 대륙 + 언덕 + 가끔 높은 산. 처음 섬 가까이는 바다로 낮아져서 자연스럽게 이어져요
+function outerH(x,z){
+  const s = wildSeed, base = Math.floor(DIMS.wild.SEA), Hh = DIMS.wild.H;
+  const n1 = vnoise(x*.012, z*.012, s+101), n2 = vnoise(x*.045, z*.045, s+102), n3 = vnoise(x*.12, z*.12, s+103);
+  let h = base - 7 + n1*20 + n2*7 + n3*2.2;
+  const m = vnoise(x*.018, z*.018, s+104); if (m > .62) h += (m-.62)*48;
+  const W0 = DIMS.wild.W, D0 = DIMS.wild.D;
+  const ox = x < 0 ? -x : x >= W0 ? x-W0+1 : 0, oz = z < 0 ? -z : z >= D0 ? z-D0+1 : 0;
+  const r = THREE.MathUtils.smoothstep(Math.hypot(ox, oz), 0, 24);
+  h = (base-4)*(1-r) + h*r;
+  return Math.max(3, Math.min(Hh-6, Math.round(h)));
+}
+// 땅 깊이에 맞는 광석 (ORE_LAYERS와 같은 높이 규칙)
+function oreAt(y, r){
+  const ok = ORE_LAYERS.filter(L => y >= L.y0 && y <= L.y1);
+  return ok.length ? ok[Math.floor(r*ok.length)].b : 0;
+}
+// 근처 나무 뿌리에서 이 기둥으로 뻗어 오는 줄기와 잎
+function treesInto(x, z, out){
+  const s = wildSeed, G = 7, base = Math.floor(DIMS.wild.SEA);
+  for (let gx=Math.floor((x-2)/G); gx<=Math.floor((x+2)/G); gx++) for (let gz=Math.floor((z-2)/G); gz<=Math.floor((z+2)/G); gz++){
+    const dens = .3 + .45*vnoise(gx*.15, gz*.15, s+95);
+    if (hash2(gx,gz,s+91) > dens) continue;
+    const rx = gx*G + 1 + Math.floor(hash2(gx,gz,s+92)*(G-2)), rz = gz*G + 1 + Math.floor(hash2(gx,gz,s+93)*(G-2));
+    const ax = x-rx, az = z-rz;
+    if (Math.abs(ax) > 2 || Math.abs(az) > 2 || isHomeCol(rx,rz)) continue;
+    const rh = outerH(rx,rz);
+    if (rh <= base+1 || rh >= base+18) continue;
+    const th = 4 + (hash2(gx,gz,s+94) < .5 ? 1 : 0), top = rh+th;
+    if (ax === 0 && az === 0) for (let y=rh; y<top; y++) out[y] = WOOD;
+    for (const [ly,r] of [[top-2,2],[top-1,2],[top,1]]){
+      if (Math.abs(ax) > r || Math.abs(az) > r || (r === 2 && Math.abs(ax) === 2 && Math.abs(az) === 2)) continue;
+      if (out[ly] === AIR) out[ly] = LEAF;
+    }
+    if (Math.abs(ax) + Math.abs(az) <= 1 && out[top+1] === AIR) out[top+1] = LEAF;
+  }
+}
+// 바깥 땅 기둥 하나 만들기 (아래에서 위로)
+function genOuterColumn(x, z, out){
+  const s = wildSeed, base = Math.floor(DIMS.wild.SEA), Hh = DIMS.wild.H;
+  out.fill(0, 0, Hh);
+  const h = outerH(x,z);
+  const deepTop = 15 + Math.floor(hash2(x,z,s+3)*3);
+  const beach = h <= base+1, rocky = h >= base+20;
+  for (let y=0; y<h; y++){
+    let b;
+    if (y === 0) b = BEDROCK;
+    else if (y === h-1) b = beach ? SAND : rocky ? STONE : GRASS;
+    else if (y >= h-3) b = beach ? SAND : rocky ? STONE : DIRT;
+    else {
+      b = y < deepTop ? DEEPSTONE : STONE;
+      // 동굴: 두 무늬가 겹치는 곳을 따라 꼬불꼬불한 굴이 생겨요
+      if (!beach && y > 2 && y < h-2){
+        const c1 = noise3(x*.06, y*.09, z*.06, s+150);
+        if (Math.abs(c1-.5) < .06 && Math.abs(noise3(x*.06, y*.09, z*.06, s+151)-.5) < .06){ out[y] = AIR; continue; }
+      }
+      // 광석 덩어리
+      if (noise3(x*.3, y*.3, z*.3, s+160) > .79){ const o = oreAt(y, hash3(x,y,z,s+161)); if (o) b = o; }
+    }
+    out[y] = b;
+  }
+  if (!beach && !rocky && h < Hh-9){
+    treesInto(x, z, out);
+    if (out[h] === AIR){ const r = hash2(x,z,s+77); if (r < .03) out[h] = FLOWER; else if (r > .996) out[h] = hash2(x,z,s+78) < .3 ? COAL_ORE : STONE; }
+  }
+}
+function ensureHome(){ if (!homeWild) homeWild = genWild(wildSeed, 0).w; }
+// 그 자리에 원래 있어야 할 기둥 (처음 섬이면 섬 그대로, 바깥이면 새로 만든 땅)
+function expectedColumn(x, z, out){
+  if (isHomeCol(x,z)){ ensureHome(); const b = x + z*W; for (let y=0; y<H; y++) out[y] = homeWild[b + y*W*D]; }
+  else genOuterColumn(x, z, out);
+}
+// ---------- 창 옮기기 ----------
+// 창 가운데에서 TRIG칸 넘게 멀어지면 STEP칸만큼 그쪽으로 옮겨요. 새로 들어온 줄은 몇 프레임에 나눠 채워요
+const SHIFT_STEP = 16, SHIFT_TRIG = 12;
+let shiftJob = null;
+const colA = new Uint8Array(64), colB = new Uint8Array(64);
+function checkShift(){
+  if (!endless() || shiftJob || traveling) return;
+  const dx = player.pos.x - (OX + W/2), dz = player.pos.z - (OZ + D/2);
+  let sx = 0, sz = 0;
+  if (Math.abs(dx) >= Math.abs(dz)){ if (dx > SHIFT_TRIG) sx = SHIFT_STEP; else if (dx < -SHIFT_TRIG) sx = -SHIFT_STEP; }
+  else { if (dz > SHIFT_TRIG) sz = SHIFT_STEP; else if (dz < -SHIFT_TRIG) sz = -SHIFT_STEP; }
+  if (!sx && !sz) return;
+  const oOX = OX, oOZ = OZ, cols = [], ref = [];
+  OX += sx; OZ += sz; wildO = {x:OX, z:OZ};
+  // cols: 새로 채울 기둥 (새 좌표, 나가는 옛 좌표) · ref: 다시 그릴 기둥 (새 줄 + 그 안쪽 이웃 줄 + 반대편 끝 줄)
+  if (sx){
+    const x0 = sx > 0 ? oOX + W : OX, x1 = sx > 0 ? oOX + W + sx : oOX;
+    for (let x=x0; x<x1; x++) for (let z=OZ; z<OZ+D; z++){ cols.push(x, z, sx > 0 ? x-W : x+W, z); ref.push(x, z); }
+    const inner = sx > 0 ? oOX + W - 1 : oOX, ex = sx > 0 ? OX : OX+W-1;
+    for (let z=OZ; z<OZ+D; z++) ref.push(inner, z, ex, z);
+  } else {
+    const z0 = sz > 0 ? oOZ + D : OZ, z1 = sz > 0 ? oOZ + D + sz : oOZ;
+    for (let z=z0; z<z1; z++) for (let x=OX; x<OX+W; x++){ cols.push(x, z, x, sz > 0 ? z-D : z+D); ref.push(x, z); }
+    const inner = sz > 0 ? oOZ + D - 1 : oOZ, ez = sz > 0 ? OZ : OZ+D-1;
+    for (let x=OX; x<OX+W; x++) ref.push(x, inner, x, ez);
+  }
+  shiftJob = {cols, i:0, ref, r:0};
+  // 창 밖으로 나간 곤충은 치워요
+  for (let i=bugs.length-1; i>=0; i--) if (!inB(Math.floor(bugs[i].g.position.x), 0, Math.floor(bugs[i].g.position.z))) removeBug(i);
+}
+// 기둥 하나 바꾸기: 나가는 기둥은 (바뀌었으면) 기억하고, 들어오는 기둥을 채워요
+// 내가 블록을 바꾼 기둥 표시 (창 안의 자리마다). 이런 기둥만 창 밖으로 나갈 때 기억해 둬요
+let touchedCols = new Uint8Array(DIMS.wild.W * DIMS.wild.D);
+function swapColumn(nx, nz, ox, oz){
+  const slot = (nx & MW) + (nz & MD)*W, step = W*D;
+  for (let y=0; y<H; y++){ const c = slot + y*step; if (instOf[c]) removeInst(c); }
+  if (touchedCols[slot]){
+    expectedColumn(ox, oz, colA);
+    let changed = false;
+    for (let y=0; y<H; y++){ colB[y] = world[slot + y*step]; if (colB[y] !== colA[y]) changed = true; }
+    if (changed) colCache.set(ox + ',' + oz, colB.slice(0, H));
+  }
+  const cached = colCache.get(nx + ',' + nz);
+  if (cached) for (let y=0; y<H; y++) world[slot + y*step] = cached[y];
+  else { expectedColumn(nx, nz, colA); for (let y=0; y<H; y++) world[slot + y*step] = colA[y]; }
+  touchedCols[slot] = cached ? 1 : 0;
+}
+function refreshColumn(x, z){ if (!inB(x,0,z)) return; for (let y=0; y<H; y++) refreshCell(x,y,z); }
+// 한 프레임에 조금씩: 1단계는 땅 채우기, 2단계는 그리기
+function stepShift(){
+  if (!shiftJob) return;
+  const J = shiftJob, t0 = performance.now();
+  if (J.i < J.cols.length){
+    while (J.i < J.cols.length && performance.now() - t0 < 5){ swapColumn(J.cols[J.i], J.cols[J.i+1], J.cols[J.i+2], J.cols[J.i+3]); J.i += 4; }
+    return;
+  }
+  while (J.r < J.ref.length && performance.now() - t0 < 5){ refreshColumn(J.ref[J.r], J.ref[J.r+1]); J.r += 2; }
+  // 그림 데이터는 다 끝난 뒤 한 번만 보내요 (매 프레임 보내면 버벅여요)
+  if (J.r >= J.ref.length){ flushMeshes(); flowerDirty = true; shiftJob = null; }
 }
 
 // ============================================================
@@ -1295,7 +1557,7 @@ const MATS = {
 };
 // 블록 종류마다 '인스턴스 메시' 하나 (최대 개수는 종류별로 달라요)
 const boxGeo = new THREE.BoxGeometry(1,1,1);
-const CAPS = {[GRASS]:24000, [DIRT]:24000, [STONE]:70000, [DEEPSTONE]:40000, [LEAF]:30000, [SAND]:16000, [WOOD]:8000, [PATH]:6000, [BEDROCK]:16000};
+const CAPS = {[GRASS]:30000, [DIRT]:30000, [STONE]:90000, [DEEPSTONE]:50000, [LEAF]:40000, [SAND]:20000, [WOOD]:10000, [PATH]:6000, [BEDROCK]:20000, [COAL_ORE]:12000, [COPPER_ORE]:10000, [IRON_ORE]:10000};
 const blockMeshes = {};
 for (const k of Object.keys(MATS)){
   const cap = CAPS[k] || 8000;
@@ -1304,6 +1566,36 @@ for (const k of Object.keys(MATS)){
   m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   scene.add(m); blockMeshes[k] = m;
 }
+// 가구 모양: 여러 상자를 하나로 합치고, 상자마다 색을 칠해요
+function furnGeo(parts){
+  const pos = [], nor = [], col = [], ind = []; let vi = 0; const c = new THREE.Color();
+  for (const [x0,y0,z0,x1,y1,z1,hex] of parts){
+    const g = new THREE.BoxGeometry(x1-x0, y1-y0, z1-z0); g.translate((x0+x1)/2-.5, (y0+y1)/2-.5, (z0+z1)/2-.5);
+    c.set(hex);
+    const p = g.attributes.position, n = g.attributes.normal;
+    for (let i=0; i<p.count; i++){ pos.push(p.getX(i), p.getY(i), p.getZ(i)); nor.push(n.getX(i), n.getY(i), n.getZ(i)); col.push(c.r, c.g, c.b); }
+    for (const k of g.index.array) ind.push(k + vi);
+    vi += p.count; g.dispose();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(ind);
+  return geo;
+}
+const furnMat = new THREE.MeshLambertMaterial({vertexColors:true});
+const furnGlowMat = new THREE.MeshLambertMaterial({vertexColors:true, emissive:0xffd27a, emissiveIntensity:.3});
+for (const F of FURN){
+  const cap = 800, m = new THREE.InstancedMesh(furnGeo(F.parts), F.glow ? furnGlowMat : furnMat, cap);
+  m.count = 0; m.frustumCulled = false; m.userData = {cap, cells:new Int32Array(cap)};
+  m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(m); blockMeshes[F.id] = m;
+}
+// 가구 방향 (0~3, 90도씩): 마을은 저장하고, 야생은 이번에만 기억해요
+let wildFrot = {};
+const frotMap = () => curWorld === 'village' ? (flags.frot || (flags.frot = {})) : wildFrot;
+const frotAt = (x,y,z) => frotMap()[`${x},${y},${z}`] || 0;
 const FCAP = 2000;
 const stemMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(.08,.42,.08), new THREE.MeshLambertMaterial({color:0x5fae5a}), FCAP);
 const headMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(.32,.2,.32), new THREE.MeshLambertMaterial({color:0xffffff}), FCAP);
@@ -1343,7 +1635,7 @@ function exposed(x,y,z){
   for (const [a,b,c] of NB){
     const X=x+a, Y=y+b, Z=z+c;
     if (Y < 0) continue;
-    if (X<0||X>=W||Z<0||Z>=D||Y>=H) return true;
+    if (Y>=H || !inB(X,0,Z)) return true;
     if (!opaque(world[idx(X,Y,Z)])) return true;
   }
   return false;
@@ -1355,15 +1647,24 @@ const touchedMeshes = new Set();
 function addInst(c, b){
   const m = blockMeshes[b]; if (!m || m.count >= m.userData.cap) return;
   const s = m.count++;
-  const x = c % W, z = Math.floor(c / W) % D, y = Math.floor(c / (W*D));
-  M4.makeTranslation(x+.5, y+.5, z+.5); m.setMatrixAt(s, M4);
-  m.userData.cells[s] = c; instOf[c] = s+1; instType[c] = b; touchedMeshes.add(m);
+  // 칸 번호 → 실제 좌표 (창이 움직여도 맞게)
+  const x = OX + (((c % W) - OX) & MW), z = OZ + ((Math.floor(c / W) % D - OZ) & MD), y = Math.floor(c / (W*D));
+  const fr = FURN_BY[b] ? frotAt(x,y,z) : 0;
+  if (fr){ M4.makeRotationY(fr*Math.PI/2); M4.setPosition(x+.5, y+.5, z+.5); } else M4.makeTranslation(x+.5, y+.5, z+.5);
+  m.setMatrixAt(s, M4);
+  m.userData.cells[s] = c; instOf[c] = s+1; instType[c] = b; markInst(m, s);
 }
 function removeInst(c){
   const s = instOf[c]-1; if (s < 0) return;
   const m = blockMeshes[instType[c]], last = m.count-1;
-  if (s !== last){ m.getMatrixAt(last, M4); m.setMatrixAt(s, M4); const lc = m.userData.cells[last]; m.userData.cells[s] = lc; instOf[lc] = s+1; }
-  m.count--; instOf[c] = 0; instType[c] = 0; touchedMeshes.add(m);
+  if (s !== last){ m.getMatrixAt(last, M4); m.setMatrixAt(s, M4); const lc = m.userData.cells[last]; m.userData.cells[s] = lc; instOf[lc] = s+1; markInst(m, s); }
+  m.count--; instOf[c] = 0; instType[c] = 0;
+}
+// 바뀐 칸 범위만 기억해서 그 부분만 그래픽 카드로 보내요 (큰 지도에서도 덜 버벅여요)
+function markInst(m, s){
+  const u = m.userData;
+  if (!touchedMeshes.has(m)){ u.lo = s; u.hi = s; touchedMeshes.add(m); }
+  else { if (u.lo === undefined || s < u.lo) u.lo = s; if (u.hi === undefined || s > u.hi) u.hi = s; }
 }
 function refreshCell(x,y,z){
   if (!inB(x,y,z)) return;
@@ -1374,11 +1675,19 @@ function refreshCell(x,y,z){
   if (cur) removeInst(c);
   if (want) addInst(c, want);
 }
-function flushMeshes(){ for (const m of touchedMeshes) m.instanceMatrix.needsUpdate = true; touchedMeshes.clear(); }
+function flushMeshes(){
+  for (const m of touchedMeshes){
+    const u = m.userData, a = m.instanceMatrix;
+    if (u.lo !== undefined && u.hi >= u.lo){ a.updateRange.offset = u.lo*16; a.updateRange.count = (u.hi-u.lo+1)*16; }
+    else a.updateRange.count = -1;
+    a.needsUpdate = true; u.lo = u.hi = undefined;
+  }
+  touchedMeshes.clear();
+}
 
 function rebuildFlowers(){
   const flowers = [];
-  for (let y=0; y<H; y++) for (let z=0; z<D; z++) for (let x=0; x<W; x++) if (world[idx(x,y,z)] === FLOWER) flowers.push([x,y,z]);
+  for (let y=0; y<H; y++) for (let z=OZ; z<OZ+D; z++) for (let x=OX; x<OX+W; x++) if (world[idx(x,y,z)] === FLOWER) flowers.push([x,y,z]);
   const fn = Math.min(flowers.length, FCAP);
   for (let i=0; i<fn; i++){
     const [x,y,z] = flowers[i];
@@ -1412,14 +1721,14 @@ function rebuild(){
   instOf = new Int32Array(N); instType = new Uint8Array(N);
   for (const k in blockMeshes) blockMeshes[k].count = 0;
   const riverCells = [], fallCells = [], bases = [];
-  for (let y=0; y<H; y++) for (let z=0; z<D; z++) for (let x=0; x<W; x++){
+  for (let y=0; y<H; y++) for (let z=OZ; z<OZ+D; z++) for (let x=OX; x<OX+W; x++){
     const c = idx(x,y,z), b = world[c]; if (!b) continue;
     if (b === FLOWER) continue;
     if (b === WATER){ if (get(x,y+1,z) !== WATER) riverCells.push([x,y,z]); continue; }
     if (b === FALL){ fallCells.push([x,y,z]); if (get(x,y-1,z) !== FALL) bases.push([x+.5, y, z+.5]); continue; }
     if (blockMeshes[b] && exposed(x,y,z)) addInst(c, b);
   }
-  for (const k in blockMeshes) blockMeshes[k].instanceMatrix.needsUpdate = true;
+  for (const k in blockMeshes){ const a = blockMeshes[k].instanceMatrix; a.updateRange.count = -1; a.needsUpdate = true; blockMeshes[k].userData.lo = blockMeshes[k].userData.hi = undefined; }
   touchedMeshes.clear();
   rebuildFlowers();
   const rn = Math.min(riverCells.length, WCAP);
@@ -1455,7 +1764,7 @@ const starGeo = new THREE.BufferGeometry();
   for (let i=0; i<260; i++){ const th = R()*Math.PI*2, ph = R()*Math.PI*.45; pts.push(W/2+Math.cos(th)*Math.cos(ph)*150, Math.sin(ph)*150+10, D/2+Math.sin(th)*Math.cos(ph)*150); }
   starGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); }
 const starMat = new THREE.PointsMaterial({color:0xffffff, size:1.6, sizeAttenuation:false, transparent:true, opacity:0, fog:false});
-scene.add(new THREE.Points(starGeo, starMat));
+const stars = new THREE.Points(starGeo, starMat); scene.add(stars);
 
 // 바라보는 블록 테두리
 const hl = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.01,1.01,1.01)), new THREE.LineBasicMaterial({color:0xffffff, transparent:true, opacity:.9}));
@@ -1473,6 +1782,13 @@ const VCOL = {
   bear: {body:0xc99a6e, leg:0xa97c55, accent:0x8a5d3b, belly:0xf0d2ae},
   cat:  {body:0xffd49a, leg:0xf2b874, accent:0xf0a25a, belly:0xfff1dc},
   smith:{body:0x8c6a52, leg:0x5a4434, accent:0x4a3426, belly:0x3a3a42},
+  // 새로 이사 오는 이웃들
+  dog:     {body:0xf4efe6, leg:0xe4dccd, accent:0x3a3340, belly:0xffffff},
+  sheep:   {body:0xfbfaf6, leg:0x4a4040, accent:0x5a4c4c, belly:0xffffff, face:0xf2dcc8},
+  penguin: {body:0x34384a, leg:0xffa24a, accent:0xffa24a, belly:0xffffff},
+  squirrel:{body:0xd9925a, leg:0xc27f4c, accent:0xb5683a, belly:0xfbe3c6},
+  fox:     {body:0xf08a4b, leg:0x5a3a2a, accent:0xffffff, belly:0xfff1e0},
+  panda:   {body:0xfbfaf6, leg:0x2d2a2a, accent:0x2d2a2a, belly:0xfbfaf6},
 };
 function makeVillagerModel(kind){
   const C = VCOL[kind]; const g = new THREE.Group();
@@ -1495,11 +1811,43 @@ function makeVillagerModel(kind){
   } else if (kind === 'bear'){
     earL = box(.16,.14,.1,C.body,-.24,.3,0,head); earR = box(.16,.14,.1,C.body,.24,.3,0,head);
     box(.26,.15,.06,C.belly,0,-.1,.27,head); box(.09,.05,.02,0x3a2a20,0,-.05,.305,head);
+  } else if (kind === 'panda'){
+    earL = box(.16,.14,.1,C.accent,-.24,.3,0,head); earR = box(.16,.14,.1,C.accent,.24,.3,0,head);
+    box(.16,.16,.02,C.accent,-.13,.02,.255,head); box(.16,.16,.02,C.accent,.13,.02,.255,head);
+    box(.07,.07,.02,0xffffff,-.12,.04,.27,head); box(.07,.07,.02,0xffffff,.12,.04,.27,head);
+    box(.24,.13,.06,0xffffff,0,-.11,.27,head); box(.09,.05,.02,0x2d2a2a,0,-.06,.305,head);
+    box(.58,.18,.46,C.accent,0,.62,0,g);
+  } else if (kind === 'dog'){
+    earL = box(.1,.3,.16,C.accent,-.33,-.02,0,head); earR = box(.1,.3,.16,C.accent,.33,-.02,0,head);
+    box(.14,.14,.02,C.accent,.13,.03,.255,head);
+    box(.24,.14,.06,C.belly,0,-.1,.27,head); box(.08,.05,.02,0x2d2a2a,0,-.05,.305,head);
+    const tail = box(.08,.08,.24,C.body,0,.56,-.3,g); tail.rotation.x = -.8;
+  } else if (kind === 'sheep'){
+    box(.68,.58,.58,C.body,0,.04,-.04,head);
+    box(.42,.36,.04,C.face,0,-.04,.27,head);
+    box(.08,.1,.02,0x2d2a2a,-.11,.02,.295,head); box(.08,.1,.02,0x2d2a2a,.11,.02,.295,head);
+    earL = box(.2,.08,.12,C.face,-.4,.02,0,head); earR = box(.2,.08,.12,C.face,.4,.02,0,head);
+    box(.56,.5,.5,C.body,0,.5,-.02,g);
+  } else if (kind === 'penguin'){
+    earL = new THREE.Group(); earR = new THREE.Group(); head.add(earL, earR);
+    box(.16,.08,.12,C.accent,0,-.06,.3,head);
+    box(.08,.32,.16,C.body,-.3,.5,0,g); box(.08,.32,.16,C.body,.3,.5,0,g);
+  } else if (kind === 'squirrel'){
+    earL = box(.1,.14,.06,C.body,-.18,.31,0,head); earR = box(.1,.14,.06,C.body,.18,.31,0,head);
+    earL.rotation.z = .25; earR.rotation.z = -.25;
+    box(.24,.55,.24,C.body,0,.72,-.34,g); box(.24,.16,.32,C.accent,0,1.04,-.42,g);
+  } else if (kind === 'fox'){
+    earL = box(.14,.18,.08,C.body,-.18,.32,0,head); earR = box(.14,.18,.08,C.body,.18,.32,0,head);
+    earL.rotation.z = .25; earR.rotation.z = -.25;
+    box(.22,.13,.06,C.accent,0,-.11,.27,head); box(.07,.05,.02,0x2d2a2a,0,-.06,.305,head);
+    const tail = box(.16,.16,.52,C.body,0,.5,-.42,g); tail.rotation.x = -.5;
+    const tip = box(.17,.17,.14,C.accent,0,.68,-.66,g); tip.rotation.x = -.5;
   } else {
     earL = box(.14,.16,.08,C.body,-.18,.31,0,head); earR = box(.14,.16,.08,C.body,.18,.31,0,head);
     earL.rotation.z = .25; earR.rotation.z = -.25;
     const tail = box(.09,.09,.5,C.accent,0,.55,-.42,g); tail.rotation.x = -.7;
   }
+  earL.userData.base = earL.rotation.z; earR.userData.base = earR.rotation.z;
   scene.add(g);
   return {g, legL, legR, head, earL, earR};
 }
@@ -1543,6 +1891,33 @@ stalls.smith.position.set(36.5, 6, 20.5); stalls.smith.rotation.y = -Math.PI/2;
   const fire = new THREE.Mesh(new THREE.BoxGeometry(.3,.18,.06), new THREE.MeshBasicMaterial({color:0xff7a2a})); fire.position.set(.5,1.2,.21); g.add(fire); }
 stalls.hall.position.set(27.5, 6, 25.5); stalls.hall.rotation.y = Math.PI/2;
 stalls.shop.position.set(36.5, 6, 25.5); stalls.shop.rotation.y = -Math.PI/2;
+// 항구의 배: 레벨이 오르면 더 먼 섬으로 데려다줘요
+function makeBoat(){
+  const g = new THREE.Group();
+  box(1.5,.4,3.2,0xa0714b,0,.2,0,g); box(1.7,.14,3.4,0x7a5030,0,.44,0,g);
+  box(1.2,.06,2.6,0xe8bb82,0,.42,0,g);
+  box(.5,.36,.5,0xa0714b,0,.25,1.62,g).rotation.y = Math.PI/4;
+  box(.1,2.6,.1,0x6b4b3a,0,1.7,-.2,g);
+  for (let i=0; i<4; i++) box(.04,.42,1.5, i%2 ? 0xffffff : 0xff9fb8, 0,1.2+i*.42,.6,g);
+  box(.04,.4,.6,0x3fa477,0,3.05,-.05,g);
+  const hitBox = new THREE.Mesh(new THREE.BoxGeometry(2,3.4,3.6), new THREE.MeshBasicMaterial({visible:false}));
+  hitBox.position.set(0,1.5,0); g.add(hitBox);
+  scene.add(g); return g;
+}
+stalls.tiers = makeBoat();
+stalls.tiers.position.set(34.6, 4.65, 61.2);
+// 가구점 계산대와 판다 주인
+function makeFurniCounter(){
+  const g = new THREE.Group();
+  box(1.8,.9,.55,0xc48a55,0,.45,.55,g); box(1.95,.08,.7,0x8a5d3b,0,.94,.55,g);
+  box(.3,.22,.3,0xff9fb8,-.55,1.09,.55,g); box(.22,.3,.22,0x7fb8ff,.55,1.13,.55,g);
+  const pm = makeVillagerModel('panda'); scene.remove(pm.g); pm.g.position.set(0,0,-.25); g.add(pm.g);
+  const hitBox = new THREE.Mesh(new THREE.BoxGeometry(2,2.2,1.6), new THREE.MeshBasicMaterial({visible:false}));
+  hitBox.position.set(0,1.1,.2); g.add(hitBox);
+  scene.add(g); return g;
+}
+stalls.furni = makeFurniCounter();
+stalls.furni.position.set(9.5, 6, 17.4);
 for (const id in stalls) stalls[id].traverse(o => { o.userData.ent = {kind:'stall', id}; });
 
 // 땅 간판 (글자 스프라이트)
@@ -1564,6 +1939,118 @@ function drawSign(s, l1, l2, color){
   s.tex.needsUpdate = true;
 }
 const plotSigns = PLOTS.map(p => { const s = makeSign(); s.sp.position.set(p.x+PS/2, 8.3, p.z-1+.5); return s; });
+// 북쪽 문과 항구 간판
+const gateSign = makeSign(); gateSign.sp.position.set(32, 10.9, 1.2);
+const harborSign = makeSign(); harborSign.sp.position.set(32, 8.2, 57.4);
+const furniSign = makeSign(); furniSign.sp.position.set(9.5, 9.6, 23.2);
+function drawPlaceSigns(){
+  drawSign(gateSign, '북쪽 문', '나가면 끝없는 야생', '#3fa477');
+  drawSign(harborSign, '항구', '배를 타고 레벨 섬으로', '#2f6ea8');
+  drawSign(furniSign, '판다네 가구점', '시간마다 바뀌는 가구', '#c4466a');
+}
+drawPlaceSigns();
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(drawPlaceSigns);
+
+// ============================================================
+// 새 이웃: 내 땅 주변이 아닌 빈 땅에 천천히 이사 와요
+// 텐트에서 지내다가 이틀 뒤에 집이 완성돼요
+// ============================================================
+const NEWCOMERS = [
+  {id:'baduk', name:'바둑이', kind:'dog', css:'#e8e1d4', wall:PLANK,
+   chat:['멍! 이 마을은 산책하기 정말 좋아!', '북쪽 문으로 나가면 끝없는 야생이래. 길 잃지 않게 조심해!', '내 마당에 꽃을 잔뜩 심을 거야.'],
+   nightChat:['밤에는 별을 보면서 꼬리를 흔들어.', '멍... 조금 졸리다.']},
+  {id:'gureum', name:'구름이', kind:'sheep', css:'#f2f0ea', wall:BRICK,
+   chat:['음매~ 폭신폭신한 날씨야.', '내 털은 비 오는 날 조금 무거워져.', '언젠가 마을 축제를 열고 싶어.'],
+   nightChat:['양을 세다가 내가 잠들어 버렸어.', '밤바람이 털 속까지 시원해.']},
+  {id:'pengi', name:'꼬마펭', kind:'penguin', css:'#cfe3f2', wall:STONE,
+   chat:['항구에서 배를 타면 먼 섬까지 갈 수 있대!', '물고기는 역시 정어리가 최고야.', '추운 곳이 좋은데, 여기도 나쁘지 않아.'],
+   nightChat:['밤바다는 반짝반짝 예뻐.', '뒤뚱뒤뚱 산책 중이야.']},
+  {id:'dotori', name:'도토리', kind:'squirrel', css:'#e3b07a', wall:PLANK,
+   chat:['야생에서 도토리를 찾고 있어. 아직 하나도 못 찾았지만!', '땅을 깊이 파면 반짝이는 돌이 나온대.', '나무 위에서 보면 마을이 다 보여.'],
+   nightChat:['도토리 꿈을 꿀 거야.', '밤에는 땅속 동굴이 더 무섭대.']},
+  {id:'yeoul', name:'여울', kind:'fox', css:'#ffb27a', wall:BRICK,
+   chat:['안녕? 이 마을 소문을 듣고 찾아왔어.', '레벨이 오르면 배로 더 먼 섬에 갈 수 있대. 같이 가 볼래?', '빈 땅이 다 차기 전에 이사 와서 다행이야.'],
+   nightChat:['밤에는 꼬리가 더 풍성해 보이지 않아?', '반딧불이가 마을까지 날아왔어.']},
+];
+// 땅은 4칸 × 2줄로 놓여 있어요. 옆 칸끼리 이웃 땅이에요
+const PCOL = [5, 17, 37, 49], PROW = [37, 49];
+const plotGC = i => ({c:PCOL.indexOf(PLOTS[i].x), r:PROW.indexOf(PLOTS[i].z)});
+function adjacentPlots(i, j){ const a = plotGC(i), b = plotGC(j); return Math.abs(a.c-b.c) + Math.abs(a.r-b.r) === 1; }
+const nearMine = i => owned.some(j => adjacentPlots(i, j));
+const residentOf = i => flags.res && flags.res[i] ? flags.res[i] : null;
+const newcomerDef = id => NEWCOMERS.find(n => n.id === id);
+// 살 수 있는 땅: 첫 땅은 아무 데나, 그다음부터는 내 땅 바로 옆의 빈 땅만
+const canBuyHere = i => !owned.includes(i) && !residentOf(i) && (!owned.length || nearMine(i));
+const tents = {};
+function makeTent(color){
+  const g = new THREE.Group();
+  const l = box(.08,1.5,2.2,color,-.42,.62,0,g); l.rotation.z = -.62;
+  const r = box(.08,1.5,2.2,color,.42,.62,0,g); r.rotation.z = .62;
+  box(.1,.1,2.3,0x6b4b3a,0,1.22,0,g);
+  box(.5,.8,.04,0x5a4a3a,0,.4,1.06,g);
+  scene.add(g); return g;
+}
+// 이사 온 이웃을 마을에 세워요 (텐트 또는 집)
+function spawnResident(i){
+  const r = residentOf(i); if (!r) return;
+  const nd = newcomerDef(r.id); if (!nd || villagers.some(v => v.def.id === nd.id)) return;
+  const p = PLOTS[i];
+  const def = Object.assign({}, nd, {home:{x:p.x+4.5, z:p.z+6.5}, plot:i});
+  const v = {def, m:makeVillagerModel(def.kind), pos:new THREE.Vector3(def.home.x, 6.1, def.home.z+1), vel:new THREE.Vector3(),
+    onGround:false, target:null, wait:Math.random()*2, face:0, walk:0};
+  v.m.g.traverse(o => { o.userData.ent = {kind:'npc', v}; });
+  v.m.g.visible = curWorld === 'village';
+  villagers.push(v);
+  updateTent(i);
+}
+function updateTent(i){
+  const r = residentOf(i);
+  if (r && r.st === 'tent'){
+    if (!tents[i]){ const nd = newcomerDef(r.id); tents[i] = makeTent(new THREE.Color(nd ? nd.css : '#ffd36e').getHex()); }
+    tents[i].position.set(PLOTS[i].x+4.5, 6, PLOTS[i].z+3.5); tents[i].visible = curWorld === 'village';
+  } else if (tents[i]){ scene.remove(tents[i]); delete tents[i]; }
+}
+// 마을 지도에만 블록을 쓰기 (내가 야생에 있어도 마을을 고칠 수 있게)
+function withVillage(fn){
+  const pw = world, pox = OX, poz = OZ;
+  world = worlds.village; setDims('village'); OX = OZ = 0;
+  try { fn(); } finally { world = pw; setDims(curWorld); OX = pox; OZ = poz; }
+  if (curWorld === 'village') dirty = true;
+}
+function buildResidentHouse(i){
+  const r = residentOf(i), nd = r && newcomerDef(r.id), p = PLOTS[i]; if (!nd) return;
+  withVillage(() => {
+    for (let x=p.x; x<p.x+PS; x++) for (let z=p.z; z<p.z+PS; z++) if (world[idx(x,5,z)] === DIRT) world[idx(x,5,z)] = GRASS;
+    buildHouse(p.x+1, p.z+1, 7, 5, nd.wall);
+  });
+  r.built = 1;
+}
+// 하루가 지날 때마다: 텐트는 집이 되고, 가끔 새 이웃이 와요
+function onNewDay(){
+  if (!owned.length) return;
+  flags.res = flags.res || {};
+  for (const k in flags.res){
+    const r = flags.res[k];
+    if (r.st === 'tent' && day - r.day >= 2){
+      r.st = 'house'; buildResidentHouse(+k); updateTent(+k);
+      const nd = newcomerDef(r.id); if (nd) setTimeout(() => toast(`${nd.name}의 집이 완성됐어요!`), 1200);
+    }
+  }
+  if (flags.nextArr == null) flags.nextArr = day + 1;
+  if (day >= flags.nextArr){
+    flags.nextArr = day + 2;
+    const cand = PLOTS.map((p, i) => i).filter(i => !owned.includes(i) && !residentOf(i) && !nearMine(i));
+    const nd = NEWCOMERS.find(n => !Object.values(flags.res).some(r => r.id === n.id));
+    if (cand.length && nd){
+      const i = pickOne(cand);
+      flags.res[i] = {id:nd.id, st:'tent', day};
+      spawnResident(i);
+      setTimeout(() => toast(`새 이웃 ${josa(nd.name,'가','이')} ${i+1}번 땅에 이사 왔어요! 이틀 뒤에 집이 완성된대요`), 1800);
+    }
+  }
+  if (curWorld === 'village') updatePlotSigns();
+  scheduleSave();
+}
 
 // 포탈의 보라색 소용돌이 면
 const portalMat = new THREE.MeshBasicMaterial({color:0xb07cff, transparent:true, opacity:.7, side:THREE.DoubleSide, depthWrite:false});
@@ -1641,6 +2128,8 @@ function setWorldVisuals(){
   for (const x of villagers) x.m.g.visible = v;
   for (const id in stalls) stalls[id].visible = v;
   for (const s of plotSigns) s.sp.visible = v;
+  gateSign.sp.visible = harborSign.sp.visible = furniSign.sp.visible = v;
+  for (const k in tents) tents[k].visible = v;
   const P = PORTALS[curWorld];
   portalMesh.position.set(P.ix+1, P.y0+2, P.z+.5);
   portalInner.position.copy(portalMesh.position);
@@ -1715,7 +2204,7 @@ function buildVM(){
 // ============================================================
 function solidAt(x,y,z){
   const X=Math.floor(x), Y=Math.floor(y), Z=Math.floor(z);
-  if (X<0||X>=W||Z<0||Z>=D) return true;
+  if (!inB(X,0,Z)) return true;
   if (Y<0) return true;
   if (Y>=H) return false;
   return solid(world[idx(X,Y,Z)]);
@@ -1842,14 +2331,26 @@ function canEdit(x,y,z){
   if (b === PFRAME || b === BEDROCK) return false;
   if (curWorld === 'wild') return true;
   const i = plotAt(x,z);
+  // 제작대는 마을 어디에 놓았든 다시 거둘 수 있어요 (남의 땅 빼고)
+  if (b === WORKBENCH && benchSpotOK(x,y,z)) return true;
   return i >= 0 && owned.includes(i) && y >= 2;
+}
+// 제작대는 마을 어디에나 놓을 수 있어요 (남의 땅과 건물 안 빼고, 땅 위에만)
+function benchSpotOK(x,y,z){
+  if (curWorld !== 'village' || y < 6) return false;
+  const i = plotAt(x,z);
+  return i < 0 || owned.includes(i);
 }
 function updatePlotSigns(){
   PLOTS.forEach((p, i) => {
+    const r = residentOf(i), nd = r && newcomerDef(r.id);
+    if (nd){ drawSign(plotSigns[i], `${i+1}번 땅 · ${nd.name}`, r.st === 'tent' ? '이사 오는 중 (텐트)' : '이웃의 집', '#8a7a6a'); return; }
     if (owned.includes(i)){
       const n = builtCount(i);
       drawSign(plotSigns[i], `${i+1}번 땅 · 내 땅`, houseDone.includes(i) ? '집 완성!' : `집 짓기 ${Math.min(n,HOUSE_GOAL)}/${HOUSE_GOAL}`, '#3fa477');
-    } else drawSign(plotSigns[i], `${i+1}번 땅 · ${fmt(p.price)}코인`, !owned.length && story() >= 1 ? '들어가서 E로 고르기' : '판매중', '#d08a00');
+    } else if (!owned.length) drawSign(plotSigns[i], `${i+1}번 땅 · ${fmt(p.price)}코인`, story() >= 1 ? '들어가서 E로 고르기' : '판매중', '#d08a00');
+    else if (nearMine(i)) drawSign(plotSigns[i], `${i+1}번 땅 · ${fmt(p.price)}코인`, '내 땅 옆 · 넓힐 수 있어요', '#3fa477');
+    else drawSign(plotSigns[i], `${i+1}번 땅 · 빈 땅`, '새 이웃이 올 자리', '#8a7a6a');
   });
 }
 // 이야기 진행: 0 = 막 도착, 1 = 관청에서 설명 들음(땅 고르는 중), 2 = 첫 땅을 고름
@@ -1865,7 +2366,7 @@ function gainXP(n){
   while (level < MAX_LEVEL && xp >= xpNeed(level)){
     xp -= xpNeed(level); level++; up = true;
     const T = TIERS.find(T => T.lv === level);
-    if (T) setTimeout(() => toast(`새 야생 난이도 '${T.name}'이 열렸어요! 포탈에서 고를 수 있어요`), 900);
+    if (T) setTimeout(() => toast(`'${T.name}'에 갈 수 있어요! 마을 남쪽 항구에서 배를 타 보세요`), 900);
   }
   if (level >= MAX_LEVEL) xp = 0;
   if (up){
@@ -1887,7 +2388,7 @@ function renderStatus(){
   else {
     const todo = owned.find(i => !houseDone.includes(i));
     if (todo !== undefined) goal = `<b>목표</b> ${todo+1}번 땅에 집 짓기 (블록 ${Math.min(builtCount(todo),HOUSE_GOAL)}/${HOUSE_GOAL}) 후 관청에 신고`;
-    else goal = owned.length < PLOTS.length ? `<b>목표</b> 관청에서 새 땅을 사서 집을 더 지어요` : `<b>목표 달성!</b> 마을의 모든 땅을 가졌어요`;
+    else goal = PLOTS.some((p, i) => canBuyHere(i)) ? `<b>목표</b> 관청에서 내 땅 옆의 빈 땅을 사서 넓혀요` : `<b>목표</b> 야생과 섬을 탐험하며 레벨을 올려요`;
   }
   let tip = '';
   if (!seen[WORKBENCH]) tip = '<br>팁: 통나무 → 판자 → 제작대 (C 키)';
@@ -1914,7 +2415,7 @@ function renderStatus(){
   const hearts = MAXHP > 12 ? `♥ ${hpI} / ${MAXHP}` : '♥'.repeat(hpI) + '♡'.repeat(Math.max(0, MAXHP-hpI));
   const need = xpNeed(level), pct = level >= MAX_LEVEL ? 100 : Math.floor(xp/need*100);
   const T = tier();
-  const locTxt = curWorld === 'wild' ? `야생 · ${T.short}` : '마을';
+  const locTxt = curWorld === 'wild' ? (wildTier ? `섬 · ${T.short}` : '끝없는 야생') : '마을';
   const html = `<div class="st-top"><span class="loc${curWorld==='wild'?' wild':''}" style="${curWorld==='wild' ? `background:${T.color}` : ''}">${locTxt}</span><span class="hp" aria-label="체력 ${hpI}/${MAXHP}">${hearts}</span></div>
     <div class="lvrow"><b>Lv ${level}</b><span class="xpbar"><i style="width:${pct}%"></i></span><span class="xpn">${level >= MAX_LEVEL ? '최고 레벨' : `${xp}/${need}`}</span></div>
     <div class="lvrow"><span style="color:#7fb8ff;font-family:var(--display)">MP</span><span class="mpbar"><i style="width:${Math.round(mana/maxMana()*100)}%"></i></span><span class="xpn">${Math.floor(mana)}/${maxMana()}</span></div>
@@ -1985,23 +2486,30 @@ function plotDialog(i){
     ]);
     return;
   }
-  if (debt > 0){ say(CLERK, `${info}\n새 땅을 사려면 먼저 빚을 다 갚아야 해요. 남은 빚은 ${fmt(debt)}코인이에요.`, [{label:'알겠어요', primary:true, fn:closeDialog}]); return; }
-  if (coins < p.price){ say(CLERK, `${info}\n코인이 ${fmt(p.price - coins)}만큼 모자라요. 돈을 더 모아서 오세요!`, [{label:'알겠어요', primary:true, fn:closeDialog}]); return; }
-  say(CLERK, `${info}\n${fmt(p.price)}코인을 내고 이 땅을 살까요?`, [
-    {label:'다음에', fn:closeDialog},
-    {label:'살게요!', primary:true, fn:() => { buyPlot(i, false); closeDialog(); }},
-  ]);
+  const r = residentOf(i), nd = r && newcomerDef(r.id);
+  if (nd){ say(CLERK, `${i+1}번 땅은 ${nd.name}의 땅이에요. ${r.st === 'tent' ? '지금은 텐트에서 지내면서 집을 짓고 있어요.' : '예쁜 집이 다 지어졌어요.'}`, [{label:'그렇군요', primary:true, fn:closeDialog}]); return; }
+  if (!nearMine(i)){ say(CLERK, `${info}\n이 땅은 새로 이사 올 이웃들 자리예요. 땅을 넓히고 싶다면 내 땅 바로 옆의 빈 땅을 골라 주세요.`, [{label:'알겠어요', primary:true, fn:closeDialog}]); return; }
+  if (debt > 0){ say(CLERK, `${info}\n내 땅 바로 옆이라 넓히기 딱 좋아요! 하지만 먼저 빚을 다 갚아야 해요. 남은 빚은 ${fmt(debt)}코인이에요.`, [{label:'알겠어요', primary:true, fn:closeDialog}]); return; }
+  const btns = [{label:'다음에', fn:closeDialog}];
+  if (coins >= p.price) btns.push({label:`${fmt(p.price)}코인 내기`, fn:() => { buyPlot(i, false); closeDialog(); }});
+  btns.push({label:'관청에서 빌리기', primary:true, fn:() => {
+    buyPlot(i, true);
+    say(CLERK, `계약 완료! 땅이 넓어졌어요. 이번 땅값 ${fmt(p.price)}코인은 또 천천히 갚아 주세요.`, [{label:'고마워요!', primary:true, fn:closeDialog}]);
+  }});
+  say(CLERK, `${info}\n내 땅 바로 옆이라 넓힐 수 있어요! ${coins >= p.price ? '코인으로 바로 사도 되고, ' : ''}관청에서 다시 빌려 드릴 수도 있어요. (빚 ${fmt(p.price)}코인)`, btns);
 }
 function buyPlot(i, withLoan){
-  const p = PLOTS[i]; if (owned.includes(i)) return;
-  if (withLoan){ debt += p.price; loan += p.price; }
+  const p = PLOTS[i]; if (owned.includes(i) || residentOf(i)) return;
+  if (withLoan){ if (debt <= 0) loan = 0; debt += p.price; loan += p.price; }
   else { if (coins < p.price) return; coins -= p.price; }
   owned.push(i); flags.story = 2;
+  if (flags.nextArr == null) flags.nextArr = day + 1;
   const w = worlds.village;
   for (let x=p.x; x<p.x+PS; x++) for (let z=p.z; z<p.z+PS; z++) if (w[idx(x,5,z)] === DIRT) w[idx(x,5,z)] = GRASS;
   burst(p.x+PS/2, 7, p.z+PS/2, 0xffd36e, 24, 3, 6);
   dirty = true;
-  toast(`${i+1}번 땅이 내 땅이 됐어요! 이제 여기에 집을 지을 수 있어요`);
+  toast(owned.length > 1 ? `${i+1}번 땅까지 내 땅이 넓어졌어요!` : `${i+1}번 땅이 내 땅이 됐어요! 이제 여기에 집을 지을 수 있어요`);
+  if (owned.length === 1) setTimeout(() => toast('내 땅 옆 말고 나머지 빈 땅에는 앞으로 새 이웃들이 천천히 이사 올 거예요'), 2600);
   renderStatus(); save();
 }
 
@@ -2054,7 +2562,28 @@ function unequipArmor(slot){
   toast(`${INFO[id].name}을(를) 벗었어요`);
   pmArmorFor = ''; scheduleSave();
 }
-$('bagBody').addEventListener('click', e => { const b = e.target.closest('[data-equip]'); if (b){ equipArmor(+b.dataset.equip); renderBag(); } });
+// 가방: 카드를 누르면 아래 칸에 설명과 '착용' 버튼이 나와요
+let bagSel = 0;
+function bagDetail(t){
+  const el = $('bagDetail');
+  if (!t || !INFO[t]){ el.innerHTML = '아이템을 누르면 여기에 설명이 나와요'; return; }
+  const known = seen[t] || count(t) > 0, I = INFO[t];
+  if (!known){ el.innerHTML = '<span class="grow">아직 못 찾은 아이템이에요</span>'; return; }
+  let ds = toolDesc(t) || I.desc || '', btn = '';
+  if (ARMOR[t]){
+    ds = `방어력 ${ARMOR[t].def}. ` + (I.desc || '');
+    if (equip[ARMOR[t].slot] === t) btn = '<span class="lvl">착용 중</span>';
+    else if (count(t)) btn = `<button class="btn primary" data-equip="${t}" style="padding:6px 14px;font-size:13px">착용</button>`;
+  }
+  if (SELL[t]) ds += ` (잡화점에서 ${SELL[t]}코인에 팔려요)`;
+  el.innerHTML = `<span class="${icoClass(t)}" style="--c:${I.c}"></span><span class="grow"><b>${itemName(t)}</b> · ${count(t)}개<br>${ds}</span>${btn}`;
+}
+$('bag').addEventListener('click', e => {
+  const b = e.target.closest('[data-equip]');
+  if (b){ equipArmor(+b.dataset.equip); renderBag(); return; }
+  const c = e.target.closest('[data-item]');
+  if (c){ bagSel = +c.dataset.item; renderBag(); }
+});
 // 가방: '가진 것만' 보기와 '전체 도감' 보기
 const BAG_SECTIONS = [
   ['무기', WEAPONS],
@@ -2064,6 +2593,7 @@ const BAG_SECTIONS = [
   ['재료', [WOOD, PLANK, STICK, STONE, DEEPSTONE, SAND, DIRT, LEAF, FLOWER]],
   ['몬스터 전리품', [SLIME, BONE, SILK, SOUL]],
   ['건축 블록', [WORKBENCH, BRICK, GLASS, ROOF, LANTERN]],
+  ['가구', FURN.map(F => F.id)],
   ['물고기', [SARDINE, BREAM, GOLDFISH, MINNOW, TROUT, BOOT]],
   ['곤충', [BUTTERFLY, LADYBUG, FIREFLY]],
 ];
@@ -2072,18 +2602,10 @@ function renderBag(){
   document.querySelectorAll('#bag [data-btab]').forEach(b => { const on = (b.dataset.btab === 'mine') === mineOnly; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
   const card = t => {
     const known = seen[t] || count(t) > 0, I = INFO[t];
-    const sub = known ? (count(t) ? `${count(t)}개 가지고 있어요` : '지금은 없어요') : '아직 못 찾았어요';
-    let ds = known ? toolDesc(t) : '';
+    const worn = ARMOR[t] && equip[ARMOR[t].slot] === t;
+    const sub = known ? (worn ? '착용 중' : count(t) ? `${count(t)}개` : '없음') : '???';
     const lv = TOOL[t] && enhOf(t) ? `<span class="lvl">+${enhOf(t)}</span>` : '';
-    // 방어구: 방어력 안내와 '착용' 버튼
-    let btn = '';
-    if (ARMOR[t]){
-      ds = known ? `방어력 ${ARMOR[t].def}` : '';
-      const worn = equip[ARMOR[t].slot] === t;
-      if (worn) btn = '<span class="lvl">착용 중</span>';
-      else if (count(t)) btn = `<button class="btn primary" data-equip="${t}" style="padding:5px 12px;font-size:13px">착용</button>`;
-    }
-    return `<div class="bag-item${known?'':' unknown'}"><span class="${icoClass(t)}" style="--c:${I.c}"></span><div style="min-width:0"><div class="nm">${known?I.name:'???'}${lv}</div><div class="ct">${sub}</div></div>${ds || btn ? `<div class="ds" style="display:flex;justify-content:space-between;align-items:center;gap:6px">${ds}${btn}</div>` : ''}</div>`;
+    return `<div class="bag-item${known?'':' unknown'}${bagSel === t ? ' on' : ''}" data-item="${t}" role="button" tabindex="0"><span class="${icoClass(t)}" style="--c:${I.c}"></span><div style="min-width:0"><div class="nm">${known?I.name:'???'}${lv}</div><div class="ct">${sub}</div></div></div>`;
   };
   let html = '';
   for (const [title, ids] of BAG_SECTIONS){
@@ -2092,6 +2614,7 @@ function renderBag(){
   }
   $('bagBody').innerHTML = html || '<div class="empty-note">가방이 비어 있어요. 야생에서 재료를 모으거나 낚시를 해 보세요!</div>';
   $('dexCount').textContent = `도감 ${DEX.filter(t => seen[t]).length}/${DEX.length}`;
+  bagDetail(bagSel);
 }
 document.querySelectorAll('#bag [data-btab]').forEach(b => b.addEventListener('click', () => { settings.bagMine = b.dataset.btab === 'mine'; saveSettings(); renderBag(); }));
 
@@ -2269,46 +2792,64 @@ function renderHall(){
   if (story() < 2){
     html += `<div class="big clear">아직 내 땅이 없어요</div><p>마을 남쪽 빈 땅 가운데 마음에 드는 곳에 직접 가서, 땅 안에서 ${keyLabel(settings.keys.talk)}를 누르면 계약할 수 있어요. 첫 땅값은 관청에서 빌려 드려요.</p>`;
   } else if (debt > 0){
-    html += `<div>${owned[0]+1}번 땅을 사느라 빌린 돈</div><div class="big">${fmt(debt)}코인 남음</div>
-      <div class="bar"><i style="width:${pct}%"></i></div><p>${fmt(paid)} / ${fmt(loan)}코인 갚았어요. 빚을 다 갚으면 새 땅을 살 수 있어요.</p>
+    html += `<div>땅을 사느라 빌린 돈</div><div class="big">${fmt(debt)}코인 남음</div>
+      <div class="bar"><i style="width:${pct}%"></i></div><p>${fmt(paid)} / ${fmt(loan)}코인 갚았어요. 빚을 다 갚으면 내 땅 옆의 빈 땅을 또 빌려서 살 수 있어요.</p>
       <div class="row" style="justify-content:flex-start">
         <button class="btn" data-pay="100" ${coins < Math.min(100,debt) ? 'disabled' : ''}>100 갚기</button>
         <button class="btn" data-pay="500" ${coins < Math.min(500,debt) ? 'disabled' : ''}>500 갚기</button>
         <button class="btn primary" data-pay="all" ${coins <= 0 ? 'disabled' : ''}>가진 만큼 갚기 (${fmt(Math.min(coins,debt))})</button>
       </div>`;
-  } else html += `<div class="big clear">빚을 모두 갚았어요!</div><p>이제 새 땅을 살 수 있어요. 땅마다 블록 ${HOUSE_GOAL}개 이상으로 집을 지으면 ${HOUSE_REWARD}코인 보상을 받아요.</p>`;
-  html += `</div><div class="set-sec"><h3>마을 땅</h3>`;
+  } else html += `<div class="big clear">빚을 모두 갚았어요!</div><p>이제 내 땅 바로 옆의 빈 땅을 사서 넓힐 수 있어요. 코인으로 바로 사거나 관청에서 다시 빌릴 수 있어요. 땅마다 블록 ${HOUSE_GOAL}개 이상으로 집을 지으면 ${HOUSE_REWARD}코인 보상을 받아요.</p>`;
+  html += `</div>`;
+  // 새 이웃 소식
+  if (owned.length){
+    const left = PLOTS.filter((p, i) => !owned.includes(i) && !residentOf(i) && !nearMine(i)).length;
+    const nextIn = Math.max(0, (flags.nextArr ?? day+1) - day);
+    const moved = Object.keys(flags.res || {}).length;
+    html += `<p class="hint-line">이사 온 이웃 ${moved}명 · ${left && moved < NEWCOMERS.length ? `다음 이웃은 ${nextIn ? nextIn + '일 뒤' : '곧'} 이사 올 예정이에요` : '이웃이 올 빈 땅이 없어요'}</p>`;
+  }
+  html += `<div class="set-sec"><h3>마을 땅</h3>`;
   PLOTS.forEach((p, i) => {
-    const mine = owned.includes(i);
+    const mine = owned.includes(i), r = residentOf(i), nd = r && newcomerDef(r.id);
     let sub, act = '';
-    if (mine){
+    if (nd){
+      sub = `${nd.name}의 땅 · ${r.st === 'tent' ? '텐트에서 지내며 집을 짓는 중' : '집이 완성됐어요'}`;
+    } else if (mine){
       const n = builtCount(i);
       if (houseDone.includes(i)) sub = '내 땅 · 집 완성!';
       else { sub = `내 땅 · 지은 블록 ${Math.min(n,HOUSE_GOAL)}/${HOUSE_GOAL}`; if (n >= HOUSE_GOAL) act = `<button class="btn primary" data-house="${i}">집 완성 신고 (+${HOUSE_REWARD})</button>`; }
     } else {
       sub = `${fmt(p.price)}코인 · ${p.desc}`;
       if (story() < 2) sub += ' · 직접 가서 골라요';
+      else if (!nearMine(i)) sub = '새 이웃이 이사 올 자리예요';
       else {
-        if (debt > 0) sub += ' · 빚을 먼저 갚아야 해요';
-        act = `<button class="btn primary" data-plot="${i}" ${debt > 0 || coins < p.price ? 'disabled' : ''}>사기</button>`;
+        sub += ' · 내 땅 옆이라 넓힐 수 있어요';
+        if (debt > 0) sub += ' (빚을 먼저 갚아야 해요)';
+        act = `<button class="btn" data-plot="${i}" ${debt > 0 || coins < p.price ? 'disabled' : ''}>코인으로</button><button class="btn primary" data-loan="${i}" ${debt > 0 ? 'disabled' : ''}>빌려서 사기</button>`;
       }
     }
-    html += `<div class="shop-row"><span class="ico" style="--c:${mine ? '#9fdc8a' : '#c9a36f'}"></span><div style="min-width:0"><div class="nm">${i+1}번 땅${mine ? '<span class="tag">내 땅</span>' : ''}</div><div class="pr">${sub}</div></div><div class="acts">${act}</div></div>`;
+    const col = mine ? '#9fdc8a' : nd ? nd.css : canBuyHere(i) ? '#ffd36e' : '#c9a36f';
+    html += `<div class="shop-row"><span class="ico" style="--c:${col}"></span><div style="min-width:0"><div class="nm">${i+1}번 땅${mine ? '<span class="tag">내 땅</span>' : nd ? `<span class="tag">${nd.name}</span>` : ''}</div><div class="pr">${sub}</div></div><div class="acts">${act}</div></div>`;
   });
   html += `</div>`;
   $('hallBody').innerHTML = html;
 }
 $('hallBody').addEventListener('click', e => {
-  const pay = e.target.closest('[data-pay]'), plot = e.target.closest('[data-plot]'), house = e.target.closest('[data-house]');
+  const pay = e.target.closest('[data-pay]'), plot = e.target.closest('[data-plot]'), house = e.target.closest('[data-house]'), lo = e.target.closest('[data-loan]');
+  if (lo){
+    const i = +lo.dataset.loan;
+    if (story() < 2 || debt > 0 || !canBuyHere(i)) return;
+    buyPlot(i, true); renderHall(); renderStatus(); save(); return;
+  }
   if (pay){
     let n = pay.dataset.pay === 'all' ? coins : +pay.dataset.pay;
     n = Math.min(n, debt, coins); if (n <= 0) return;
     coins -= n; debt -= n;
-    if (debt === 0){ toast('축하해요! 빚을 모두 갚았어요!'); setTimeout(() => toast('이제 관청에서 새 땅을 살 수 있어요'), 900); }
+    if (debt === 0){ toast('축하해요! 빚을 모두 갚았어요!'); setTimeout(() => toast('이제 내 땅 옆의 빈 땅을 사서 넓힐 수 있어요'), 900); }
     else toast(`${fmt(n)}코인을 갚았어요. 남은 빚 ${fmt(debt)}코인`);
   } else if (plot){
     const i = +plot.dataset.plot, p = PLOTS[i];
-    if (story() < 2 || debt > 0 || coins < p.price || owned.includes(i)) return;
+    if (story() < 2 || debt > 0 || coins < p.price || !canBuyHere(i)) return;
     buyPlot(i, false);
   } else if (house){
     const i = +house.dataset.house;
@@ -2319,7 +2860,52 @@ $('hallBody').addEventListener('click', e => {
   renderHall(); renderStatus(); save();
 });
 
-const modals = ['craft','bag','settings','shop','hall','smith','tiers','stats'];
+// ---------- 판다네 가구점: 6시간마다 진열 상품이 바뀌어요 ----------
+// 하루(오전 6시 시작)를 오전 · 오후 · 저녁 · 새벽 넷으로 나눠요
+const STOCK_NAME = ['오전', '오후', '저녁', '새벽'];
+const stockKey = () => day*4 + Math.floor(dayT*4);
+function furniStock(){
+  const k = stockKey(), s = Math.floor(dayT*4), R = rng(9001 + k*7919);
+  const pool = FURN.filter(F => !F.rare).slice();
+  for (let i=pool.length-1; i>0; i--){ const j = Math.floor(R()*(i+1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  const items = pool.slice(0, 5);
+  // 저녁과 새벽에는 가끔 귀한 무드등이 들어와요
+  if (s >= 2 && R() < .5) items.push(FURN.find(F => F.rare));
+  const deal = Math.floor(R()*5);
+  return {k, s, items: items.map((F, i) => ({F, price: i === deal ? Math.round(F.price*.8) : F.price, deal: i === deal}))};
+}
+function renderFurni(){
+  $('furniCoins').textContent = `${fmt(coins)}코인`;
+  const S = furniStock(), left = Math.max(1, Math.ceil(((S.s+1)/4 - dayT)*24));
+  if (!flags.fb || flags.fb.k !== S.k) flags.fb = {k:S.k, n:{}};
+  $('furniNote').innerHTML = `<span class="stock-time">지금은 <b>${STOCK_NAME[S.s]}</b> 상품이에요 · 약 ${left}시간 뒤에 진열이 바뀌어요. 같은 가구는 한 번에 2개까지 살 수 있어요.</span>`;
+  const list = $('furniList'); list.innerHTML = '';
+  for (const it of S.items){
+    const F = it.F, got = flags.fb.n[F.id] || 0;
+    const row = document.createElement('div'); row.className = 'shop-row';
+    row.innerHTML = `<span class="${icoClass(F.id)}" style="--c:${F.c}"></span><div style="min-width:0"><div class="nm">${F.name}${it.deal ? '<span class="deal">오늘의 특가 20%</span>' : F.rare ? '<span class="deal">귀한 물건</span>' : ''}</div><div class="pr">${fmt(it.price)}코인 · ${F.desc}</div></div>`;
+    const acts = document.createElement('div'); acts.className = 'acts';
+    const b = document.createElement('button'); b.className = 'btn primary';
+    b.textContent = got >= 2 ? '다 샀어요' : '사기'; b.disabled = got >= 2 || coins < it.price;
+    b.addEventListener('click', () => {
+      if ((flags.fb.n[F.id] || 0) >= 2 || coins < it.price) return;
+      coins -= it.price; give(F.id, 1); flags.fb.n[F.id] = (flags.fb.n[F.id] || 0) + 1;
+      toast(`${F.name}을(를) 샀어요! 가방에서 골라 내 땅에 놓아 보세요`);
+      renderFurni(); renderStatus(); scheduleSave();
+    });
+    acts.appendChild(b); row.appendChild(acts); list.appendChild(row);
+  }
+}
+// 진열이 바뀌면 열려 있는 가구점 창을 새로 그리고, 마을에 있으면 알려 줘요
+let lastStock = -1;
+function checkStock(){
+  const k = stockKey(); if (k === lastStock) return;
+  const first = lastStock < 0; lastStock = k;
+  if (!$('furni').hidden) renderFurni();
+  if (!first && running && curWorld === 'village') toast(`판다네 가구점에 ${STOCK_NAME[Math.floor(dayT*4)]} 상품이 새로 들어왔어요`);
+}
+
+const modals = ['craft','bag','settings','shop','hall','smith','tiers','stats','furni'];
 const anyModal = () => modals.some(id => !$(id).hidden);
 function openModal(id){
   releaseLock(); mouseHeld = false;
@@ -2330,6 +2916,7 @@ function openModal(id){
   if (id==='hall') renderHall();
   if (id==='smith') renderSmith();
   if (id==='tiers') renderTiers();
+  if (id==='furni') renderFurni();
   if (id==='stats') renderStats();
   if (id==='settings'){ $('resetConfirm').hidden = true; renderSettings(); }
 }
@@ -2341,7 +2928,7 @@ $('btnBag').addEventListener('click', () => openModal('bag'));
 $('btnStats').addEventListener('click', () => openModal('stats'));
 $('btnView').addEventListener('click', e => { setView(!settings.thirdPerson); e.currentTarget.blur(); });
 $('btnSettings').addEventListener('click', () => openModal('settings'));
-for (const id of ['craftClose','bagClose','setClose','shopClose','hallClose','smithClose','tierClose','statClose']) $(id).addEventListener('click', closeModals);
+for (const id of ['craftClose','bagClose','setClose','shopClose','hallClose','smithClose','tierClose','statClose','furniClose']) $(id).addEventListener('click', closeModals);
 for (const id of modals) $(id).addEventListener('click', e => { if (e.target.id === id) closeModals(); });
 $('btnReset').addEventListener('click', () => { $('resetConfirm').hidden = false; });
 $('resetNo').addEventListener('click', () => { $('resetConfirm').hidden = true; });
@@ -2511,7 +3098,14 @@ function makeBug(type, p){
 }
 function grassSpot(minD, maxD){
   for (let i=0; i<40; i++){
-    const x = 2+Math.floor(Math.random()*(W-4)), z = 2+Math.floor(Math.random()*(D-4)), h = topY(x,z);
+    let x, z;
+    // 야생은 넓으니까 내 주변에서 찾아요
+    if (curWorld === 'wild'){
+      const lo = minD || 0, hi = maxD || 40, a = Math.random()*Math.PI*2, r = lo + Math.random()*(hi-lo);
+      x = Math.floor(player.pos.x + Math.cos(a)*r); z = Math.floor(player.pos.z + Math.sin(a)*r);
+      if (!inB(x-1,0,z-1) || !inB(x+1,0,z+1)) continue;
+    } else { x = 2+Math.floor(Math.random()*(W-4)); z = 2+Math.floor(Math.random()*(D-4)); }
+    const h = topY(x,z);
     if (h < SEA + 1.5 || get(x,h-1,z)!==GRASS || !(get(x,h,z)===AIR || get(x,h,z)===FLOWER)) continue;
     const d = Math.hypot(x+.5-player.pos.x, z+.5-player.pos.z);
     if (minD && d < minD) continue;
@@ -2558,7 +3152,7 @@ function updateBugs(dt){
       if (Math.random() < dt*.6) b.heading += (Math.random()-.5)*2;
       const sp = .32*dt, nx = g.position.x + Math.sin(b.heading)*sp, nz = g.position.z + Math.cos(b.heading)*sp;
       const X = Math.floor(nx), Z = Math.floor(nz);
-      const ok = X>=1 && Z>=1 && X<W-1 && Z<D-1;
+      const ok = inB(X-1,0,Z-1) && inB(X+1,0,Z+1);
       const h = ok ? topY(X,Z) : 0;
       if (!ok || h < SEA + 1.5 || Math.abs(h - g.position.y) > 1.01 || get(X,h-1,Z) === LEAF || isWaterB(get(X,h,Z))) b.heading += Math.PI*(.5+Math.random());
       else g.position.set(nx, h, nz);
@@ -2593,10 +3187,10 @@ const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), n
 const fishLine = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({color:0xffffff}));
 fishLine.visible = false; fishLine.frustumCulled = false; scene.add(fishLine);
 const rodTip = new THREE.Vector3();
-function isWaterAt(x,z){ const X = Math.floor(x), Z = Math.floor(z); if (X<0||Z<0||X>=W||Z>=D) return true; return topY(X,Z) <= Math.floor(SEA); }
+function isWaterAt(x,z){ const X = Math.floor(x), Z = Math.floor(z); if (!inB(X,0,Z)) return true; return topY(X,Z) <= Math.floor(SEA); }
 function startFishing(p, surf, river){
   const X = Math.floor(p.x), Z = Math.floor(p.z);
-  const depth = river ? 1 : (X<0||Z<0||X>=W||Z>=D) ? 4 : SEA - topY(X,Z);
+  const depth = river ? 1 : !inB(X,0,Z) ? 4 : SEA - topY(X,Z);
   fishing = {phase:'wait', timer:1.8+Math.random()*3.6, nib:0, depth, surf, river:!!river};
   bobber.position.set(p.x, surf, p.z); bobber.visible = true; fishLine.visible = true;
   if (selected !== ROD) selectItem(ROD);
@@ -3240,6 +3834,7 @@ function hitBlock(bh){
 }
 function mineBlock(x,y,z){
   const b = get(x,y,z); if (!b) return;
+  if (isFurn(b)) delete frotMap()[`${x},${y},${z}`];
   put(x,y,z,AIR);
   const d = INFO[b].drop; if (d){ give(d, 1); toast(`+1 ${INFO[d].name}`); }
   burst(x+.5,y+.5,z+.5, INFO[b].c, 8);
@@ -3253,7 +3848,7 @@ function placeAt(bh){
   if (!isBlockItem(t) || !count(t)){ hintOnce('placeSel', '놓을 블록을 아래 칸(1~0)에서 골라요'); return; }
   const x = bh.cell[0]+bh.normal[0], y = bh.cell[1]+bh.normal[1], z = bh.cell[2]+bh.normal[2];
   if (!inB(x,y,z)){ toast('여기에는 놓을 수 없어요'); return; }
-  if (!canEdit(x,y,z)){
+  if (!(t === WORKBENCH && benchSpotOK(x,y,z)) && !canEdit(x,y,z)){
     if (curWorld === 'village') toast(plotAt(x,z) >= 0 && !owned.includes(plotAt(x,z)) ? '아직 내 땅이 아니에요. 관청에서 살 수 있어요' : '마을에서는 내 땅 안에만 지을 수 있어요');
     return;
   }
@@ -3265,9 +3860,12 @@ function placeAt(bh){
     for (const m of mobs) if (overlapsBody(x,y,z,m.pos,m.r,m.h)) return;
   }
   if (cur === FLOWER) give(FLOWER, 1);
+  // 가구는 나를 바라보게 돌려서 놓아요
+  if (isFurn(t)){ const r = ((Math.round(cam.yaw/(Math.PI/2)) % 4) + 4) % 4; const m = frotMap(), k = `${x},${y},${z}`; if (r) m[k] = r; else delete m[k]; }
   put(x,y,z,t); take(t,1);
   burst(x+.5,y+.5,z+.5, INFO[t].c, 4);
   if (t === WORKBENCH) hintOnce('benchPlaced', '제작대를 우클릭하거나 바라보고 E를 누르면 열려요');
+  if (t === BED) hintOnce('bedPlaced', '밤에 침대를 우클릭(E)하면 아침까지 잘 수 있어요');
   scheduleSave();
 }
 
@@ -3329,8 +3927,27 @@ function secondaryAction(o, d){
   if (T.ent && (T.ent.kind === 'npc' || T.ent.kind === 'stall')){ interactEnt(T.ent); return; }
   if (T.block && T.block.pdist <= REACH){
     if (T.block.type === WORKBENCH){ openCraft('bench'); return; }
+    if (T.block.type === BED){ sleepInBed(); return; }
     swing(); placeAt(T.block);
   }
+}
+// 침대에서 자기: 밤이면 아침까지 건너뛰어요 (근처에 몬스터가 있으면 못 자요)
+const isNightNow = () => { const h = (6 + dayT*24) % 24; return h >= 19 || h < 5; };
+function sleepInBed(){
+  if (traveling) return;
+  if (!isNightNow()){ toast('아직 졸리지 않아요. 밤(저녁 7시 이후)이 되면 잘 수 있어요'); return; }
+  if (mobs.some(m => !m.leaving && Math.hypot(m.pos.x-player.pos.x, m.pos.z-player.pos.z) < 12)){ toast('근처에 몬스터가 있어서 잠이 안 와요'); return; }
+  traveling = true; $('fade').classList.add('on');
+  setTimeout(() => {
+    const h = (6 + dayT*24) % 24;
+    if (h >= 19){ day++; onNewDay(); }     // 자정을 넘기면 새 날이에요
+    dayT = .5/24;                           // 아침 6시 30분
+    hp = MAXHP; mana = maxMana();
+    while (mobs.length) removeMob(0);
+    renderStatus(); save();
+    $('fade').classList.remove('on'); traveling = false;
+    toast('푹 잤어요! 상쾌한 아침이에요 · 체력이 가득 찼어요');
+  }, 900);
 }
 function interactKey(){
   if (fishing){ pull(); return; }
@@ -3339,6 +3956,7 @@ function interactKey(){
   const T = pickTarget(o, d);
   if (T.ent && interactEnt(T.ent)) return;
   if (T.block && T.block.pdist <= REACH && T.block.type === WORKBENCH){ openCraft('bench'); return; }
+  if (T.block && T.block.pdist <= REACH && T.block.type === BED){ sleepInBed(); return; }
   if (curWorld === 'village'){
     const pi = standingPlot();
     if (pi >= 0 && !owned.includes(pi)){ plotDialog(pi); return; }
@@ -3356,7 +3974,10 @@ function checkPlotEnter(){
   lastPlotIn = pi;
   if (pi < 0) return;
   const p = PLOTS[pi], K = keyLabel(settings.keys.talk);
+  const r = residentOf(pi), nd = r && newcomerDef(r.id);
   if (owned.includes(pi)) toast(`${pi+1}번 땅 · 내 땅이에요`);
+  else if (nd) toast(`${pi+1}번 땅 · ${nd.name}의 땅이에요`);
+  else if (owned.length && !nearMine(pi)) toast(`${pi+1}번 땅 · 새 이웃이 이사 올 자리예요`);
   else if (story() === 1) toast(`${pi+1}번 땅 · ${fmt(p.price)}코인 · ${p.desc}. ${isTouch() ? '아래 버튼으로' : K + ' 키로'} 고르기`);
   else toast(`${pi+1}번 땅 · ${fmt(p.price)}코인 · ${p.desc}`);
 }
@@ -3372,7 +3993,7 @@ function updateFocus(){
   if (T.ent){
     const e = T.ent;
     if (e.kind === 'npc' && e.pdist < 5){ label = tch ? `${e.v.def.name}와 대화` : `${K}: ${josa(e.v.def.name,'와','과')} 대화`; focusEnt = e; }
-    else if (e.kind === 'stall' && e.pdist < 6){ label = (tch ? '' : `${K}: `) + (e.id === 'shop' ? '잡화점 이용하기' : e.id === 'smith' ? '대장간 이용하기 (제련 · 제작 · 강화)' : (story() === 0 ? '관청 직원과 이야기하기' : '관청 이용하기 (빚 갚기 · 땅 사기)')); focusEnt = e; }
+    else if (e.kind === 'stall' && e.pdist < 6){ label = (tch ? '' : `${K}: `) + (e.id === 'shop' ? '잡화점 이용하기' : e.id === 'smith' ? '대장간 이용하기 (제련 · 제작 · 강화)' : e.id === 'tiers' ? '배 타기 (레벨 섬으로)' : e.id === 'furni' ? '가구점 이용하기 (시간마다 상품이 바뀌어요)' : (story() === 0 ? '관청 직원과 이야기하기' : '관청 이용하기 (빚 갚기 · 땅 사기)')); focusEnt = e; }
     else if (e.kind === 'mob' && e.pdist < 6) label = (tch ? '톡' : '클릭') + ': 공격';
     else if (e.kind === 'bug' && e.pdist < 6) label = count(NET) ? (tch ? '톡: 잡기' : '클릭: 잡기') : '잠자리채가 필요해요';
   } else if (T.water && count(ROD) && !fishing && Math.hypot(T.water.point.x-player.pos.x, T.water.point.z-player.pos.z) < 12){
@@ -3380,16 +4001,17 @@ function updateFocus(){
   } else if (T.block && T.block.pdist <= REACH){
     cell = T.block;
     if (T.block.type === WORKBENCH){ label = tch ? '제작대 열기' : `우클릭 또는 ${K}: 제작대 열기`; focusBench = true; }
+    else if (T.block.type === BED){ label = (tch ? '' : `우클릭 또는 ${K}: `) + (isNightNow() ? '아침까지 자기' : '침대 (밤에 잘 수 있어요)'); focusBench = 'bed'; }
   }
   let focusPlot = -1;
   if (!focusEnt && !focusBench){
     const pi = standingPlot();
-    if (pi >= 0 && !owned.includes(pi) && story() >= 1){ focusPlot = pi; if (!label) label = tch ? `${pi+1}번 땅 알아보기` : `${K}: ${pi+1}번 땅 알아보기 (${fmt(PLOTS[pi].price)}코인)`; }
+    if (pi >= 0 && !owned.includes(pi) && story() >= 1 && !residentOf(pi)){ focusPlot = pi; if (!label) label = tch ? `${pi+1}번 땅 알아보기` : `${K}: ${pi+1}번 땅 알아보기 (${fmt(PLOTS[pi].price)}코인)`; }
   }
   if (label !== lastFocus){ $('focus').textContent = label; $('focus').hidden = !label; lastFocus = label; }
   const bu = $('btnUse'); const showUse = !!(focusEnt || focusBench || focusPlot >= 0);
   if (bu.hidden === showUse) bu.hidden = !showUse;
-  if (showUse){ const tx = focusBench ? '제작대' : focusPlot >= 0 && !focusEnt ? '땅 고르기' : focusEnt.kind === 'npc' ? '대화' : focusEnt.id === 'shop' ? '잡화점' : focusEnt.id === 'smith' ? '대장간' : '관청'; if (bu.textContent !== tx) bu.textContent = tx; }
+  if (showUse){ const tx = focusBench === 'bed' ? '자기' : focusBench ? '제작대' : focusPlot >= 0 && !focusEnt ? '땅 고르기' : focusEnt.kind === 'npc' ? '대화' : focusEnt.id === 'shop' ? '잡화점' : focusEnt.id === 'smith' ? '대장간' : focusEnt.id === 'tiers' ? '배 타기' : focusEnt.id === 'furni' ? '가구점' : '관청'; if (bu.textContent !== tx) bu.textContent = tx; }
   if (cell){
     const [x,y,z] = cell.cell;
     hl.position.set(x+.5, y+.5, z+.5);
@@ -3548,7 +4170,9 @@ const cellCount = name => DIMS[name].W * DIMS[name].H * DIMS[name].D;
 function serialize(){
   return {v:3, vw:rleEnc(worlds.village), ww:worlds.wild ? rleEnc(worlds.wild) : null, wp:PORTALS.wild, wildDay, wildSeed,
     inv, seen, coins, debt, loan, owned, houseDone, enh, level, xp, wildTier, stats, equip, bossLair, bossDone, dayT, day, hp, flags, where:curWorld,
-    p:[player.pos.x, player.pos.y, player.pos.z], yaw:cam.yaw, pitch:cam.pitch};
+    p:[player.pos.x, player.pos.y, player.pos.z], yaw:cam.yaw, pitch:cam.pitch,
+    // 끝없는 야생: 들고 있는 창의 위치와, 내가 바꿔 놓은 바깥 땅 (최근 것 3000줄까지)
+    wo:wildO, cc:[...colCache].slice(-3000).map(([k, v]) => [k, toB64(v)])};
 }
 function save(){ if (!worlds.village) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(serialize())); } catch(e){} }
 let saveTimer = 0;
@@ -3577,6 +4201,14 @@ function load(d){
     bossLair = worlds.wild ? (d.bossLair || null) : null; bossDone = !!d.bossDone;
     curWorld = d.where === 'wild' && worlds.wild ? 'wild' : 'village';
     setDims(curWorld); world = worlds[curWorld];
+    // 끝없는 야생에서 어디까지 갔는지
+    wildO = worlds.wild && d.wo ? {x:d.wo.x|0, z:d.wo.z|0} : {x:0, z:0};
+    colCache.clear(); if (worlds.wild && Array.isArray(d.cc)) for (const [k, b] of d.cc) colCache.set(k, fromB64(b));
+    homeWild = null; shiftJob = null;
+    // 저장된 창 안에서 무엇을 바꿨는지 모르니, 나갈 때 모두 한 번씩 비교해요
+    touchedCols.fill(worlds.wild ? 1 : 0);
+    if (worlds.wild && wildTier === 0) homeWild = genWild(wildSeed, 0).w;
+    OX = curWorld === 'wild' ? wildO.x : 0; OZ = curWorld === 'wild' ? wildO.z : 0;
     if (d.p && (d.where === curWorld)) player.pos.set(d.p[0], d.p[1], d.p[2]);
     else { const P = PORTALS.village; player.pos.set(P.ix+1, P.y0+.05, P.z+2.5); }
     cam.yaw = d.yaw || 0; cam.pitch = d.pitch || 0;
@@ -3584,12 +4216,16 @@ function load(d){
   } catch(e){ return false; }
 }
 function newGame(){
+  // 이사 온 이웃과 텐트도 처음으로
+  for (let i=villagers.length-1; i>=0; i--) if (villagers[i].def.plot !== undefined){ scene.remove(villagers[i].m.g); villagers.splice(i,1); }
+  for (const k in tents){ scene.remove(tents[k]); delete tents[k]; }
+  OX = OZ = 0; wildO = {x:0, z:0}; colCache.clear(); homeWild = null; shiftJob = null;
   owned = []; houseDone = []; enh = {};
   worlds.village = genVillage(owned); worlds.wild = null; PORTALS.wild = null;
   inv = {[ROD]:1, [NET]:1}; seen = {[ROD]:1, [NET]:1}; coins = 30; debt = 0; loan = 0; lastPlotIn = -1;
   level = 1; xp = 0; wildTier = 0; stats = {}; MAXHP = levelHp(1); mana = maxMana();
   equip = {head:0, body:0, legs:0, feet:0}; bossLair = null; bossDone = false;
-  day = 0; wildDay = -1; dayT = .02; hp = MAXHP; flags = {};
+  day = 0; wildDay = -1; dayT = .02; hp = MAXHP; flags = {harbor:1, furniShop:1};
   for (const k in hinted) delete hinted[k];
   while (bugs.length) removeBug(0); while (mobs.length) removeMob(0); clearArrows();
   if (fishing) endFishing();
@@ -3610,47 +4246,55 @@ let portalCd = 0, traveling = false;
 function travelTo(name, instant){
   if (fishing) endFishing();
   while (bugs.length) removeBug(0); while (mobs.length) removeMob(0); clearArrows(); clearShots();
+  shiftJob = null;
   // 마을에서 야생으로 갈 때마다 새로운 야생이 만들어져요
   if (name === 'wild'){
     const had = !!worlds.wild;
     wildSeed = (Math.random()*1e9)|0;
     const r = genWild(wildSeed, wildTier); worlds.wild = r.w; PORTALS.wild = r.portal; wildDay = day;
     bossLair = r.lair; bossDone = false;
-    if (had && !instant) setTimeout(() => toast('포탈 너머에 새로운 야생이 펼쳐졌어요'), 700);
+    wildO = {x:0, z:0}; colCache.clear(); touchedCols.fill(0); wildFrot = {};
+    homeWild = wildTier === 0 ? r.w.slice() : null;
+    if (had && !instant && wildTier === 0) setTimeout(() => toast('새로운 야생이 끝없이 펼쳐져 있어요'), 700);
   }
   curWorld = name; setDims(name); world = worlds[name];
+  OX = name === 'wild' ? wildO.x : 0; OZ = name === 'wild' ? wildO.z : 0;
   const P = PORTALS[name];
-  player.pos.set(P.ix+1, P.y0+.05, P.z+2.5); player.vel.set(0,0,0); player.kb.set(0,0,0);
-  cam.yaw = Math.PI; cam.pitch = -.1;
+  if (name === 'village' && flags.byBoat){
+    // 배를 타고 갔다 오면 항구에 내려요
+    player.pos.set(31.95, 6.05, 57.5); cam.yaw = 0; cam.pitch = -.1;
+  } else { player.pos.set(P.ix+1, P.y0+.05, P.z+2.5); cam.yaw = Math.PI; cam.pitch = -.1; }
+  if (name === 'village') flags.byBoat = 0;
+  player.vel.set(0,0,0); player.kb.set(0,0,0);
   mining.key = null; portalCd = 1.5;
   dirty = true; setWorldVisuals(); renderStatus(); save();
 }
 function checkPortal(dt){
   portalCd -= dt;
   if (portalCd > 0 || traveling) return;
+  // 북쪽 문을 나서면 끝없는 야생이에요
+  if (curWorld === 'village' && player.pos.z < .9 && player.pos.x > 29.5 && player.pos.x < 34.5){
+    wildTier = 0; flags.byBoat = 0; portalTravel('wild', 'gate'); return;
+  }
   const P = PORTALS[curWorld]; if (!P) return;
   if (player.pos.x > P.ix && player.pos.x < P.ix+2 && player.pos.z > P.z-.1 && player.pos.z < P.z+1.1 && player.pos.y >= P.y0-.6 && player.pos.y < P.y0+3){
-    // 레벨 10부터는 어느 난이도의 야생으로 갈지 골라요
-    if (curWorld === 'village' && maxTier() > 0){
-      player.pos.z = P.z + 2.5; player.vel.set(0,0,0); portalCd = 1;
-      for (const k in held) held[k] = false;
-      openModal('tiers');
-      return;
-    }
-    if (curWorld === 'village') wildTier = 0;
+    // 마을 포탈은 언제나 끝없는 야생으로 가요 (레벨 섬은 항구에서 배를 타요)
+    if (curWorld === 'village'){ wildTier = 0; flags.byBoat = 0; }
     portalTravel(curWorld === 'village' ? 'wild' : 'village');
   }
 }
-function portalTravel(to){
+function portalTravel(to, how){
   if (traveling) return;
   traveling = true; $('fade').classList.add('on');
   setTimeout(() => {
+    const boat = !!flags.byBoat;
     travelTo(to);
     if (to === 'wild'){
       const T = TIERS[wildTier];
-      toast(`${T.name}에 왔어요! ` + (daylight < .35 ? '밤이라 몬스터가 나와요. 조심하세요' : '땅을 깊이 팔수록 좋은 광석이 나와요'));
+      if (wildTier) toast(`배를 타고 ${T.name}에 도착했어요! ` + (daylight < .35 ? '밤이라 몬스터가 나와요. 조심하세요' : '돌아갈 때는 섬의 포탈을 타요'));
+      else toast((how === 'gate' ? '북쪽 문을 나서자 야생이 펼쳐졌어요! ' : `${T.name}에 왔어요! `) + (daylight < .35 ? '밤이라 몬스터가 나와요. 조심하세요' : '어느 쪽으로 가도 땅이 끝없이 이어져요'));
     }
-    else toast('마을로 돌아왔어요. 여기는 안전해요');
+    else toast(boat ? '배를 타고 항구로 돌아왔어요' : '마을로 돌아왔어요. 여기는 안전해요');
     $('fade').classList.remove('on'); traveling = false;
   }, 420);
 }
@@ -3658,13 +4302,14 @@ function portalTravel(to){
 function renderTiers(){
   const list = $('tierList'); list.innerHTML = '';
   TIERS.forEach((T, i) => {
+    if (i === 0) return;   // 평온한 야생은 북쪽 문으로 걸어가요
     const open = level >= T.lv;
     const card = document.createElement('div'); card.className = 'tier-card' + (open ? '' : ' locked'); card.style.setProperty('--tc', T.color);
     const info = `몬스터 체력 ×${T.hp} · 공격력 ×${T.dmg}<br>전리품 ×${T.drop} · 코인 ×${T.coin} · 경험치 ×${T.xp} · 광석 ×${T.ore}`;
     card.innerHTML = `<span class="dot"></span><div style="min-width:0"><div class="nm">${T.name}${i === wildTier && open ? '<span class="lvl">지난번</span>' : ''}</div><div class="ds">${T.desc}<br>${info}</div></div>`;
     const b = document.createElement('button'); b.className = 'btn primary'; b.disabled = !open;
-    b.textContent = open ? '가기' : `Lv ${T.lv} 필요`;
-    b.addEventListener('click', () => { wildTier = i; $('tiers').hidden = true; portalTravel('wild'); grabLock(); });
+    b.textContent = open ? '출발' : `Lv ${T.lv} 필요`;
+    b.addEventListener('click', () => { wildTier = i; flags.byBoat = 1; $('tiers').hidden = true; portalTravel('wild', 'boat'); grabLock(); });
     card.appendChild(b); list.appendChild(card);
   });
   $('tierLv').textContent = `지금 Lv ${level}`;
@@ -3683,7 +4328,7 @@ const C_CAVE = new THREE.Color(0x17151f), C_TIER = new THREE.Color(0xb0402a);
 const headLamp = new THREE.PointLight(0xffe2b0, 0, 16, 1.4); scene.add(headLamp);
 function updateSky(dt){
   const nt = dayT + dt/(settings.dayLen*60);
-  if (nt >= 1){ day++; toast('새로운 하루가 시작됐어요'); }
+  if (nt >= 1){ day++; toast('새로운 하루가 시작됐어요'); onNewDay(); }
   dayT = nt % 1;
   const hour = (6 + dayT*24) % 24;
   const sh = Math.sin((hour-6)/12*Math.PI);
@@ -3698,6 +4343,8 @@ function updateSky(dt){
   scene.fog.color.copy(skyColor);
   scene.fog.near = (wild ? 14 + 36*daylight : 40 + 20*daylight) * (1 - ug*.7);
   scene.fog.far = (wild ? 60 + 100*daylight : 120 + 30*daylight) * (1 - ug*.65);
+  // 끝없는 야생은 들고 있는 땅 끝이 보이지 않게 안개를 조금 더 가까이 둬요
+  if (wild && wildTier === 0){ scene.fog.far = Math.min(scene.fog.far, 50); scene.fog.near = Math.min(scene.fog.near, 26); }
   hemi.intensity = ((wild ? .22 : .32) + .4*daylight) * (1 - ug) + .34*ug;
   headLamp.intensity = ug * .85;
   headLamp.position.set(player.pos.x, player.pos.y + EYE + .3, player.pos.z);
@@ -3705,12 +4352,16 @@ function updateSky(dt){
   sun.color.copy(S_NIGHT).lerp(S_DAY, daylight);
   vmHemi.intensity = (.45 + .45*daylight) * (1 - ug*.5); vmSun.intensity = (.25 + .4*daylight) * (1 - ug*.6);
   const ang = (hour-6)/12*Math.PI;
-  sun.position.set(W/2 + Math.cos(ang)*50, Math.abs(Math.sin(ang))*50 + 12, D/2 + 18);
+  const scx = curWorld === 'wild' ? player.pos.x : W/2, scz = curWorld === 'wild' ? player.pos.z : D/2;
+  sun.position.set(scx + Math.cos(ang)*50, Math.abs(Math.sin(ang))*50 + 12, scz + 18);
+  sun.target.position.set(scx, 0, scz);
   waterMat.color.copy(W_NIGHT).lerp(W_DAY, daylight);
   riverMat.color.copy(waterMat.color);
   fallMat.color.copy(F_NIGHT).lerp(F_DAY, daylight);
   starMat.opacity = 1 - THREE.MathUtils.smoothstep(daylight, 0, .5);
   lanternMat.emissiveIntensity = .3 + 1.1*(1-daylight);
+  furnGlowMat.emissiveIntensity = .25 + .9*(1-daylight);
+  checkStock();
   const night = daylight < .35;
   if (night !== wasNight && running){
     wasNight = night;
@@ -3802,6 +4453,7 @@ function update(dt){
   updateParts(dt);
   checkPortal(dt);
   checkPlotEnter();
+  checkShift();
 
   // 계속 캐기 (누르고 있을 때)
   if (mouseHeld && locked && free){ holdT -= dt; if (holdT <= 0){ const [o,d] = centerRay(); const r = primaryAction(o,d); holdT = r === 'attack' ? Math.max(.05, atkCd) : .27; if (r !== 'mine' && r !== 'attack') mouseHeld = false; } }
@@ -3822,9 +4474,18 @@ function update(dt){
 
 function ambient(dt){
   water.position.y = SEA + Math.sin(t*1.2)*.03;
+  // 야생에서는 바다·구름·별이 나를 따라와요 (땅이 끝없으니까)
+  const ccx = curWorld === 'wild' ? player.pos.x : W/2, ccz = curWorld === 'wild' ? player.pos.z : D/2;
+  water.position.x = seaFloor.position.x = ccx; water.position.z = seaFloor.position.z = ccz;
+  stars.position.set(ccx - 32, 0, ccz - 32);
   fallTex.offset.y += dt*1.8; riverTex.offset.y += dt*.35;
   foam(dt);
-  for (const c of clouds){ c.position.x += dt*.8; if (c.position.x > W/2+90) c.position.x = W/2-90; }
+  for (const c of clouds){
+    c.position.x += dt*.8;
+    if (c.position.x > ccx+90) c.position.x -= 180; else if (c.position.x < ccx-90) c.position.x += 180;
+    if (c.position.z > ccz+90) c.position.z -= 180; else if (c.position.z < ccz-90) c.position.z += 180;
+  }
+  stalls.tiers.position.y = 4.65 + Math.sin(t*1.4)*.05; stalls.tiers.rotation.z = Math.sin(t*1.1)*.025;
   portalMat.opacity = .55 + Math.sin(t*3)*.15;
   portalInner.material.opacity = .3 + Math.sin(t*4.3+1)*.2;
   portalInner.scale.set(1 + Math.sin(t*2)*.08, 1 + Math.cos(t*2.4)*.05, 1);
@@ -3857,7 +4518,8 @@ function updateVillager(v, dt){
     else {
       mx = dx/d*1.3*dt; mz = dz/d*1.3*dt; v.face = Math.atan2(dx, dz);
       const ax = Math.floor(v.pos.x + dx/d*.7), az = Math.floor(v.pos.z + dz/d*.7);
-      if (isWaterB(get(ax, 5, az)) || plotAt(ax, az) >= 0){ v.target = null; v.wait = 1; mx = mz = 0; }
+      const pa = plotAt(ax, az);
+      if (isWaterB(get(ax, 5, az)) || isWaterB(get(ax, 4, az)) || (pa >= 0 && pa !== v.def.plot)){ v.target = null; v.wait = 1; mx = mz = 0; }
     }
   }
   const bx = v.pos.x, bz = v.pos.z;
@@ -3870,8 +4532,8 @@ function updateVillager(v, dt){
   let d = v.face - v.m.g.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d));
   v.m.g.rotation.y += d * Math.min(1, dt*8);
   v.m.legL.rotation.x = Math.sin(v.walk)*.6; v.m.legR.rotation.x = -Math.sin(v.walk)*.6;
-  v.m.earL.rotation.z = (v.def.kind==='cat' ? .25 : 0) + Math.sin(t*2 + v.def.home.x)*.08;
-  v.m.earR.rotation.z = (v.def.kind==='cat' ? -.25 : 0) - Math.sin(t*2 + v.def.home.x + 1)*.08;
+  v.m.earL.rotation.z = (v.m.earL.userData.base || 0) + Math.sin(t*2 + v.def.home.x)*.08;
+  v.m.earR.rotation.z = (v.m.earR.userData.base || 0) - Math.sin(t*2 + v.def.home.x + 1)*.08;
 }
 
 function resize(){
@@ -3885,12 +4547,15 @@ let orbit = 0;
 function frame(now){
   const dt = Math.min(.05, (now-last)/1000); last = now;
   if (dirty) rebuild();
-  else if (pending.length || flowerDirty) applyPending();
+  else {
+    stepShift();
+    if (pending.length || flowerDirty) applyPending();
+  }
   if (running) update(dt);
   else {
     t += dt; orbit += dt*.08;
-    camera.position.set(W/2+Math.sin(orbit)*40, SEA+26, D/2+Math.cos(orbit)*40);
-    camera.lookAt(W/2, SEA+2, D/2);
+    camera.position.set(OX+W/2+Math.sin(orbit)*40, SEA+26, OZ+D/2+Math.cos(orbit)*40);
+    camera.lookAt(OX+W/2, SEA+2, OZ+D/2);
     if (curWorld === 'village') for (const v of villagers) updateVillager(v, dt);
     ambient(dt); updateParts(dt);
   }
@@ -3907,6 +4572,7 @@ function start(){
   let ok = false;
   try { const raw = localStorage.getItem(SAVE_KEY); if (raw) ok = load(JSON.parse(raw)); } catch(e){}
   if (!ok) newGame();
+  upgradeVillage();
   setWorldVisuals();
   rebuild();
   const ty = topY(Math.floor(player.pos.x), Math.floor(player.pos.z));
@@ -3915,6 +4581,17 @@ function start(){
   wasNight = daylight < .35;
   applySettings(); renderHotbar(); renderStatus(); updateStatBadge(); resize();
   requestAnimationFrame(frame);
+}
+// 예전 저장에도 새 시설(북쪽 문·항구)과 이사 온 이웃을 채워 넣어요
+function upgradeVillage(){
+  if (!flags.harbor){ withVillage(() => { buildGate(); buildHarbor(); }); flags.harbor = 1; }
+  if (!flags.furniShop){ withVillage(buildFurniShop); flags.furniShop = 1; }
+  for (const k in (flags.res || {})){
+    const r = flags.res[k];
+    if (r.st === 'house' && !r.built) buildResidentHouse(+k);
+    spawnResident(+k);
+  }
+  updatePlotSigns();
 }
 $('btnStart').addEventListener('click', () => {
   $('start').hidden = true; running = true;
@@ -3929,7 +4606,9 @@ $('btnStart').addEventListener('click', () => {
 });
 
 if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') window.__bv = {player, cam, give, get inv(){ return inv; }, get coins(){ return coins; }, set coins(v){ coins = v; renderStatus(); },
-  get debt(){ return debt; }, get owned(){ return owned; }, get story(){ return story(); }, get curWorld(){ return curWorld; }, travelTo, setTime(x){ dayT = x; }, get daylight(){ return daylight; }, mobs, bugs, openModal, get hp(){ return hp; }, PORTALS, get world(){ return world; }, get, interactKey, primary(){ const [o,d] = centerRay(); return primaryAction(o,d); }, secondary(){ const [o,d] = centerRay(); return secondaryAction(o,d); }, selectItem, makeMob, update: (dt) => update(dt), rebuild, applyPending, blockMeshes, get enh(){ return enh; }, put, arrows, isUnderground, gainXP, get level(){ return level; }, get xp(){ return xp; }, get maxhp(){ return MAXHP; }, get wildTier(){ return wildTier; }, set wildTier(v){ wildTier = v; }, attackMob, get stats(){ return stats; }, get mana(){ return mana; }, shots, weaponId, WEAPONS, statDmg, get atkCd(){ return atkCd; }, set atkCd(v){ atkCd = v; }, get bossLair(){ return bossLair; }, get bossDone(){ return bossDone; }, get equip(){ return equip; }, equipArmor, armorId, armorReduce};
+  get debt(){ return debt; }, get owned(){ return owned; }, get story(){ return story(); }, get curWorld(){ return curWorld; }, travelTo, setTime(x){ dayT = x; }, get daylight(){ return daylight; }, mobs, bugs, openModal, get hp(){ return hp; }, PORTALS, get world(){ return world; }, get, interactKey, primary(){ const [o,d] = centerRay(); return primaryAction(o,d); }, secondary(){ const [o,d] = centerRay(); return secondaryAction(o,d); }, selectItem, makeMob, update: (dt) => update(dt), rebuild, applyPending, blockMeshes, get enh(){ return enh; }, put, arrows, isUnderground, gainXP, get level(){ return level; }, get xp(){ return xp; }, get maxhp(){ return MAXHP; }, get wildTier(){ return wildTier; }, set wildTier(v){ wildTier = v; }, attackMob, get stats(){ return stats; }, get mana(){ return mana; }, shots, weaponId, WEAPONS, statDmg, get atkCd(){ return atkCd; }, set atkCd(v){ atkCd = v; }, get bossLair(){ return bossLair; }, get bossDone(){ return bossDone; }, get equip(){ return equip; }, equipArmor, armorId, armorReduce,
+  get OX(){ return OX; }, get OZ(){ return OZ; }, get shiftJob(){ return shiftJob; }, colCache, onNewDay, get flags(){ return flags; }, get day(){ return day; }, set day(v){ day = v; },
+  portalTravel, villagers, buyPlot, set level(v){ level = v; }, set debt(v){ debt = v; }, tents, PLOTS, checkShift, stepShift, blockCount(){ let n = 0; for (const k in blockMeshes) n += blockMeshes[k].count; return n; }};
 
 start();
 })();

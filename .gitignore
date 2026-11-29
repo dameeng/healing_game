@@ -1,0 +1,7 @@
+# 내 컴퓨터에서만 쓰는 설정 (게임에는 필요 없어요)
+.claude/
+
+# 운영체제가 만드는 파일
+.DS_Store
+Thumbs.db
+desktop.ini

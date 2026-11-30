@@ -3135,18 +3135,19 @@ function makeBug(type, p){
   g.position.copy(b.home); g.scale.setScalar(.01);
   scene.add(g); bugs.push(b); return b;
 }
-function grassSpot(minD, maxD){
+function grassSpot(minD, maxD, center){
+  const c = center || player.pos;
   for (let i=0; i<40; i++){
     let x, z;
-    // 야생은 넓으니까 내 주변에서 찾아요
+    // 야생은 넓으니까 내(또는 친구) 주변에서 찾아요
     if (curWorld === 'wild'){
       const lo = minD || 0, hi = maxD || 40, a = Math.random()*Math.PI*2, r = lo + Math.random()*(hi-lo);
-      x = Math.floor(player.pos.x + Math.cos(a)*r); z = Math.floor(player.pos.z + Math.sin(a)*r);
+      x = Math.floor(c.x + Math.cos(a)*r); z = Math.floor(c.z + Math.sin(a)*r);
       if (!inB(x-1,0,z-1) || !inB(x+1,0,z+1)) continue;
     } else { x = 2+Math.floor(Math.random()*(W-4)); z = 2+Math.floor(Math.random()*(D-4)); }
     const h = topY(x,z);
     if (h < SEA + 1.5 || get(x,h-1,z)!==GRASS || !(get(x,h,z)===AIR || get(x,h,z)===FLOWER)) continue;
-    const d = Math.hypot(x+.5-player.pos.x, z+.5-player.pos.z);
+    const d = Math.hypot(x+.5-c.x, z+.5-c.z);
     if (minD && d < minD) continue;
     if (maxD && d > maxD) continue;
     return {x:x+.5, y:h, z:z+.5};
@@ -3371,9 +3372,11 @@ function makeMob(type, p, cave){
     {g, mats, hit, pos:new THREE.Vector3(p.x,p.y+.05,p.z), vel:new THREE.Vector3(), onGround:false, cd:.8, hop:Math.random(), shoot:1.5+Math.random(),
      kb:new THREE.Vector3(), flash:0, leaving:0, face:0, walk:0, stuck:0, appear:0, autoStep:true});
   hit.userData.ent = {kind:'mob', m};
+  m.id = ++mobSeq;   // 친구에게 알려 줄 몬스터 번호
   g.position.copy(m.pos); g.scale.setScalar(.01);
   scene.add(g); mobs.push(m); return m;
 }
+let mobSeq = 0;
 function removeMob(i){
   const m = mobs[i]; scene.remove(m.g);
   m.g.traverse(o => { if (o.geometry && o !== m.hit) o.geometry.dispose(); if (o.material && o.material !== hitMat) o.material.dispose(); });
@@ -3384,17 +3387,25 @@ function removeMob(i){
 const arrowGeo = new THREE.BoxGeometry(.05,.05,.55), arrowMat = new THREE.MeshLambertMaterial({color:0x8a6a4a});
 // 몬스터가 쏘는 화살/마법 구슬. spread: 옆으로 벌어지는 각도, magic: 보라색 구슬(중력 없음)
 const orbGeo = new THREE.BoxGeometry(.35,.35,.35), orbMat = new THREE.MeshBasicMaterial({color:0x9a6aff});
-function shootArrow(m, spread, magic){
+function shootArrow(m, spread, magic, tpos){
+  const tp = tpos || player.pos;
   const from = new THREE.Vector3(m.pos.x, m.pos.y + Math.min(1.35, m.h*.75), m.pos.z);
-  const to = new THREE.Vector3(player.pos.x, player.pos.y+1.0, player.pos.z);
+  const to = new THREE.Vector3(tp.x, tp.y+1.0, tp.z);
   const d = to.clone().sub(from), dist = d.length(), sp = magic ? 11 : 15, tFly = dist/sp;
   const v = d.multiplyScalar(sp/dist);
   if (spread) v.applyAxisAngle(new THREE.Vector3(0,1,0), spread);
   if (!magic) v.y += 3*tFly;
+  addArrow(from, v, magic, m.dmg, magic ? `${m.def.name}의 마법` : `${m.def.name}의 화살`, false);
+  // 친구 화면에도 같은 화살이 날아가요 (맞았는지는 방장이 판단해요)
+  if (isHost()) sendAll({t:'arr', seed:wildSeed, p:[from.x, from.y, from.z], v:[v.x, v.y, v.z], mg:magic ? 1 : 0});
+}
+function addArrow(from, v, magic, dmg, who, visual){
   const mesh = new THREE.Mesh(magic ? orbGeo : arrowGeo, magic ? orbMat : arrowMat); mesh.position.copy(from); scene.add(mesh);
-  arrows.push({mesh, v, life:magic ? 4 : 3, dmg:m.dmg, grav:magic ? 0 : 6, who:magic ? `${m.def.name}의 마법` : `${m.def.name}의 화살`});
+  arrows.push({mesh, v, life:magic ? 4 : 3, dmg, grav:magic ? 0 : 6, who, visual});
 }
 function clearArrows(){ while (arrows.length){ scene.remove(arrows.pop().mesh); } }
+// 화살이 사람에게 닿았는지 (pos: 발 위치)
+const arrowHits = (p, pos) => Math.abs(p.x-pos.x) < .45 && Math.abs(p.z-pos.z) < .45 && p.y > pos.y && p.y < pos.y+PH;
 function updateArrows(dt){
   for (let i=arrows.length-1; i>=0; i--){
     const a = arrows[i]; a.life -= dt; a.v.y -= (a.grav ?? 6)*dt;
@@ -3402,11 +3413,29 @@ function updateArrows(dt){
     a.mesh.lookAt(a.mesh.position.x + a.v.x, a.mesh.position.y + a.v.y, a.mesh.position.z + a.v.z);
     const p = a.mesh.position;
     let hit = false;
-    if (Math.abs(p.x-player.pos.x) < .45 && Math.abs(p.z-player.pos.z) < .45 && p.y > player.pos.y && p.y < player.pos.y+PH){
-      const l = Math.hypot(a.v.x, a.v.z) || 1; hurtPlayer(a.dmg || 2, a.v.x/l, a.v.z/l, a.who || '화살'); hit = true;
-    }
+    if (!a.visual){
+      const l = Math.hypot(a.v.x, a.v.z) || 1;
+      if (arrowHits(p, player.pos)){ hurtPlayer(a.dmg || 2, a.v.x/l, a.v.z/l, a.who || '화살'); hit = true; }
+      else for (const t of mobTargets()) if (!t.me && arrowHits(p, t.pos)){ hurtTarget(t, a.dmg || 2, a.v.x/l, a.v.z/l, a.who || '화살'); hit = true; break; }
+    } else if (arrowHits(p, player.pos)) hit = true;   // 친구 화면: 보이기만 해요
     if (hit || a.life <= 0 || solidAt(p.x, p.y, p.z)){ scene.remove(a.mesh); arrows.splice(i,1); }
   }
+}
+// 몬스터가 노릴 수 있는 사람들: 야생에 있는 나(방장)와, 내 땅(창) 안에 있는 친구들
+function mobTargets(){
+  const list = [{id:'host', pos:player.pos, me:true}];
+  if (isHost()) for (const p of net.players.values()) if (p.w === 'wild' && inB(Math.floor(p.to.x), 0, Math.floor(p.to.z))) list.push({id:p.id, pos:p.to, me:false});
+  return list;
+}
+function nearestTarget(m, list){
+  let best = list[0], bd = 1e9;
+  for (const t of list){ const d = Math.hypot(t.pos.x-m.pos.x, t.pos.z-m.pos.z); if (d < bd){ bd = d; best = t; } }
+  return best;
+}
+// 몬스터가 사람을 때려요: 나면 바로, 친구면 친구 기기에 알려요
+function hurtTarget(t, n, kx, kz, who){
+  if (t.me){ hurtPlayer(n, kx, kz, who); return; }
+  const c = net.conns.get(t.id); if (c && c.open) try { c.send({t:'hurt', n, kx, kz, who}); } catch(e){}
 }
 
 // 내가 땅속(동굴 안)에 있는지: 머리 위로 블록이 덮여 있으면 땅속이에요
@@ -3415,18 +3444,19 @@ function isUnderground(){
   return player.pos.y < topY(Math.floor(player.pos.x), Math.floor(player.pos.z)) - 3 && player.pos.y < SEA + 2;
 }
 // 동굴 속 몬스터 자리
-function caveSpot(need){
+function caveSpot(need, center){
+  const c = center || player.pos;
   for (let i=0; i<40; i++){
-    const x = Math.floor(player.pos.x + (Math.random()-.5)*32), z = Math.floor(player.pos.z + (Math.random()-.5)*32);
+    const x = Math.floor(c.x + (Math.random()-.5)*32), z = Math.floor(c.z + (Math.random()-.5)*32);
     if (!inB(x,0,z)) continue;
-    const d = Math.hypot(x+.5-player.pos.x, z+.5-player.pos.z); if (d < 7) continue;
+    const d = Math.hypot(x+.5-c.x, z+.5-c.z); if (d < 7) continue;
     const top = topY(x,z);
-    for (let y=Math.floor(player.pos.y)-5; y<=Math.floor(player.pos.y)+5; y++){
+    for (let y=Math.floor(c.y)-5; y<=Math.floor(c.y)+5; y++){
       if (y < 1 || y > top-4) continue;
       if (!solid(get(x,y-1,z))) continue;
       let ok = true; for (let k=0; k<need; k++) if (get(x,y+k,z) !== AIR) { ok = false; break; }
-      // 나를 볼 수 있는 자리에만 나타나요 (벽 너머에 갇히지 않게)
-      if (ok && canSee({pos:{x:x+.5, y, z:z+.5}})) return {x:x+.5, y, z:z+.5};
+      // 그 사람을 볼 수 있는 자리에만 나타나요 (벽 너머에 갇히지 않게)
+      if (ok && canSee({pos:{x:x+.5, y, z:z+.5}}, c)) return {x:x+.5, y, z:z+.5};
     }
   }
   return null;
@@ -3444,28 +3474,36 @@ function caveType(y){
   return r < .4 ? 'golem' : r < .75 ? 'wisp' : 'skeleton';
 }
 let mobSpawnT = 0, wasUnder = false;
-function canSee(m){
-  const o = new THREE.Vector3(m.pos.x, m.pos.y+1.4, m.pos.z), t = new THREE.Vector3(player.pos.x, player.pos.y+EYE, player.pos.z);
+function canSee(m, tpos){
+  const tp = tpos || player.pos;
+  const o = new THREE.Vector3(m.pos.x, m.pos.y+1.4, m.pos.z), t = new THREE.Vector3(tp.x, tp.y+EYE, tp.z);
   const d = t.clone().sub(o), dist = d.length(); d.divideScalar(dist);
   const c = voxelCast(o, d, dist); return !c.cell || c.dist > dist - .3;
 }
+// 그 사람이 땅속(동굴)에 있는지
+const underAt = pos => curWorld === 'wild' && pos.y < topY(Math.floor(pos.x), Math.floor(pos.z)) - 3 && pos.y < SEA + 2;
 function updateMobs(dt){
   const night = daylight < .35;
   const under = isUnderground();
   if (under && !wasUnder){ hintOnce('under', '땅속이에요! 깊이 팔수록 좋은 광석이 나오지만, 어두운 동굴에는 낮에도 몬스터가 나와요'); }
   wasUnder = under;
+  // 친구 마을에 놀러 왔을 때: 몬스터는 방장 기기에서만 움직여요. 나는 받은 모습을 보여 주기만 해요
+  if (isGuest()){ updateRemoteMobs(dt); updateArrows(dt); updateBossBar(); return; }
+  const targets = mobTargets();
   if (curWorld === 'wild'){
     mobSpawnT -= dt;
     if (mobSpawnT <= 0){
-      mobSpawnT = under ? 4 : 3;
+      // 같이 있는 사람 중 한 명 주변에 나와요 (사람이 많으면 조금 더 많이)
+      const who = pickOne(targets), wUnder = who.me ? under : underAt(who.pos);
+      mobSpawnT = wUnder ? 4 : 3;
       const live = mobs.filter(m => !m.leaving).length;
-      const cap = tier().cap;
-      if (under && live < cap - 1){
-        const type = caveType(player.pos.y);
-        const p = caveSpot(type === 'golem' ? 3 : 2);
+      const cap = Math.round(tier().cap * (1 + (targets.length-1)*.5));
+      if (wUnder && live < cap - 1){
+        const type = caveType(who.pos.y);
+        const p = caveSpot(type === 'golem' ? 3 : 2, who.pos);
         if (p) makeMob(type, p, true);
-      } else if (!under && night && live < cap){
-        const p = grassSpot(12, 28), P = PORTALS.wild;
+      } else if (!wUnder && night && live < cap){
+        const p = grassSpot(12, 28, who.pos), P = PORTALS.wild;
         if (p && Math.hypot(p.x-(P.ix+1), p.z-P.z) > 7) makeMob(pickOne(['slime','zombie','spider','skeleton']), p, false);
       }
     }
@@ -3473,7 +3511,9 @@ function updateMobs(dt){
   for (let i=mobs.length-1; i>=0; i--){
     const m = mobs[i];
     if (!m) continue;
-    const dx = player.pos.x-m.pos.x, dz = player.pos.z-m.pos.z, dist = Math.hypot(dx,dz) || .001;
+    // 가장 가까운 사람을 쫓아가요
+    const tg = nearestTarget(m, targets), tp = tg.pos;
+    const dx = tp.x-m.pos.x, dz = tp.z-m.pos.z, dist = Math.hypot(dx,dz) || .001;
     if (!m.leaving && dist > 48 && !m.isBoss){ m.leaving = 1; }
     // 햇빛: 낮에 머리 위가 뚫려 있으면 불이 붙어 타요. 동굴 속이나 지붕 아래는 빛이 없어 안전해요 (보스는 안 타요)
     if (!m.leaving && !m.isBoss && daylight > .45 && inSun(m)){
@@ -3497,21 +3537,21 @@ function updateMobs(dt){
     } else m.burn = 0;
     if (m.leaving){ m.leaving -= dt*1.5; m.g.scale.setScalar(Math.max(.01, m.leaving)); if (m.leaving <= 0){ removeMob(i); continue; } }
     else if (m.appear < 1){ m.appear = Math.min(1, m.appear + dt*2); m.g.scale.setScalar(m.appear*m.big); }
-    const active = dist < 30 && !m.leaving && hp > 0;
-    const dy = player.pos.y - m.pos.y;
+    const active = dist < 30 && !m.leaving && (tg.me ? hp > 0 : true);
+    const dy = tp.y - m.pos.y;
     let mx = 0, mz = 0;
     m.cd -= dt;
     if (m.isBoss){
-      updateBoss(m, dt, dx, dz, dist, dy);
+      updateBoss(m, dt, dx, dz, dist, dy, tg);
     } else if (m.def.fly){
       // 유령: 벽을 지나 둥실둥실 날아와요
       if (active){
-        const ty = player.pos.y + 1.1 + Math.sin(t*2 + i)*.3 - m.pos.y, d3 = Math.hypot(dx, ty, dz) || .001;
+        const ty = tp.y + 1.1 + Math.sin(t*2 + i)*.3 - m.pos.y, d3 = Math.hypot(dx, ty, dz) || .001;
         const sp = m.speed*dt;
         m.pos.x += dx/d3*sp + m.kb.x*dt; m.pos.y += ty/d3*sp; m.pos.z += dz/d3*sp + m.kb.z*dt;
         m.kb.multiplyScalar(Math.pow(.01, dt));
         m.face = Math.atan2(dx, dz);
-        if (d3 < 1.3 && m.cd <= 0){ m.cd = 1.3; hurtPlayer(m.dmg, dx/dist, dz/dist, m.def.name); }
+        if (d3 < 1.3 && m.cd <= 0){ m.cd = 1.3; hurtTarget(tg, m.dmg, dx/dist, dz/dist, m.def.name); }
       }
       m.g.position.copy(m.pos);
       m.g.rotation.y = m.face;
@@ -3527,7 +3567,7 @@ function updateMobs(dt){
           const dir = dist > 9 ? 1 : dist < 5 ? -1 : 0;
           mx = dx/dist*sp*dir; mz = dz/dist*sp*dir; if (dir) m.walk += dt*8;
           m.shoot -= dt;
-          if (m.shoot <= 0 && dist < 17){ m.shoot = 2.2 + Math.random()*.8; if (canSee(m)){ shootArrow(m); } }
+          if (m.shoot <= 0 && dist < 17){ m.shoot = 2.2 + Math.random()*.8; if (canSee(m, tp)){ shootArrow(m, 0, false, tp); } }
         } else {
           mx = dx/dist*sp; mz = dz/dist*sp; m.walk += dt*(m.type === 'spider' ? 14 : 8);
           if (m.type === 'spider' && m.onGround && dist < 4.5 && dist > 1.5 && m.cd <= .2 && Math.random() < dt*3){ m.vel.y = 6; m.kb.set(dx/dist*6, 0, dz/dist*6); }
@@ -3544,7 +3584,7 @@ function updateMobs(dt){
       if (m.legs.length === 2 || m.legs.length === 3){ m.legs[0].rotation.x = Math.sin(m.walk)*.6; m.legs[1].rotation.x = -Math.sin(m.walk)*.6; }
       if (m.type === 'spider') m.legs.forEach((l, k) => { l.rotation.y = Math.sin(m.walk + k)*.3; });
       if (m.type === 'zombie' || m.type === 'golem') m.g.position.y += Math.abs(Math.sin(m.walk))*.05;
-      if (m.type !== 'skeleton' && active && dist < .9 + m.r && dy > -m.h && dy < 1.6 && m.cd <= 0){ m.cd = m.type === 'golem' ? 1.6 : 1.1; hurtPlayer(m.dmg, dx/dist, dz/dist, m.def.name); }
+      if (m.type !== 'skeleton' && active && dist < .9 + m.r && dy > -m.h && dy < 1.6 && m.cd <= 0){ m.cd = m.type === 'golem' ? 1.6 : 1.1; hurtTarget(tg, m.dmg, dx/dist, dz/dist, m.def.name); }
     }
     // 맞으면 빨갛게, 불타면 주황색으로 깜빡여요
     if (m.flash > 0) m.flash -= dt;
@@ -3563,7 +3603,8 @@ function updateMobs(dt){
 function checkBossSpawn(){
   if (curWorld !== 'wild' || !bossLair || bossDone || mobs.some(m => m.isBoss)) return;
   const L = bossLair;
-  if (Math.hypot(player.pos.x-L.x, player.pos.y-L.y, player.pos.z-L.z) > 13) return;
+  // 나나 친구 중 누구든 보스 굴에 들어가면 나타나요
+  if (!mobTargets().some(t => Math.hypot(t.pos.x-L.x, t.pos.y-L.y, t.pos.z-L.z) <= 13)) return;
   let y = Math.floor(L.y); while (y > 1 && !solid(get(Math.floor(L.x), y-1, Math.floor(L.z)))) y--;
   const b = makeMob('boss' + wildTier, {x:L.x, y, z:L.z}, true);
   burst(L.x, y+1, L.z, b.def.col, 30, 3, 8);
@@ -3584,25 +3625,27 @@ function summonMinions(m, type, n){
   }
 }
 // 보스마다 다른 공격 방식
-function updateBoss(m, dt, dx, dz, dist, dy){
-  const B = m.def.boss, sp = m.speed*dt, alive = hp > 0 && !m.leaving && dist < 40;
+function updateBoss(m, dt, dx, dz, dist, dy, tg){
+  tg = tg || {pos:player.pos, me:true};
+  const tp = tg.pos;
+  const B = m.def.boss, sp = m.speed*dt, alive = (tg.me ? hp > 0 : true) && !m.leaving && dist < 40;
   m.skill -= dt; m.summon -= dt;
   m.face = Math.atan2(dx, dz);
   if (B === 3){
     // 그림자 군주: 날아다니며 마법 구슬 3발, 가끔 순간이동하고 유령을 불러요
     if (alive){
-      const ty = player.pos.y + 2.5 - m.pos.y, want = dist > 6 ? 1 : dist < 4 ? -1 : 0;
+      const ty = tp.y + 2.5 - m.pos.y, want = dist > 6 ? 1 : dist < 4 ? -1 : 0;
       m.pos.x += dx/dist*sp*want + m.kb.x*dt; m.pos.z += dz/dist*sp*want + m.kb.z*dt; m.pos.y += Math.sign(ty)*Math.min(Math.abs(ty), sp);
       m.kb.multiplyScalar(Math.pow(.01, dt));
-      if (m.skill <= 0){ m.skill = 2.2; for (const s of [-.25, 0, .25]) shootArrow(m, s, true); }
+      if (m.skill <= 0){ m.skill = 2.2; for (const s of [-.25, 0, .25]) shootArrow(m, s, true, tp); }
       if (m.summon <= 0){
         m.summon = 11;
-        const a = Math.random()*Math.PI*2, nx = player.pos.x + Math.cos(a)*6, nz = player.pos.z + Math.sin(a)*6;
+        const a = Math.random()*Math.PI*2, nx = tp.x + Math.cos(a)*6, nz = tp.z + Math.sin(a)*6;
         burst(m.pos.x, m.pos.y+1, m.pos.z, 0x9a7aff, 16, 1, 6);
-        if (!solidAt(nx, player.pos.y+2, nz)) m.pos.set(nx, player.pos.y+2, nz);
+        if (!solidAt(nx, tp.y+2, nz)) m.pos.set(nx, tp.y+2, nz);
         summonMinions(m, 'wisp', 2);
       }
-      if (Math.hypot(dx, player.pos.y+1-m.pos.y-1, dz) < 2 && m.cd <= 0){ m.cd = 1.2; hurtPlayer(m.dmg, dx/dist, dz/dist, m.def.name); }
+      if (Math.hypot(dx, tp.y+1-m.pos.y-1, dz) < 2 && m.cd <= 0){ m.cd = 1.2; hurtTarget(tg, m.dmg, dx/dist, dz/dist, m.def.name); }
     }
     m.g.position.copy(m.pos); m.g.position.y += Math.sin(t*2)*.2;
     m.g.rotation.y = m.face;
@@ -3614,7 +3657,7 @@ function updateBoss(m, dt, dx, dz, dist, dy){
       // 슬라임 왕: 크게 뛰어올라 덮치고, 작은 슬라임을 불러요
       m.hop -= dt;
       if (m.onGround){
-        if (m.inAir){ m.inAir = false; burst(m.pos.x, m.pos.y+.2, m.pos.z, 0x7fe07f, 18, 0, 8); if (dist < 4.5 && Math.abs(dy) < 2){ hurtPlayer(m.dmg, dx/dist, dz/dist, m.def.name); } }
+        if (m.inAir){ m.inAir = false; burst(m.pos.x, m.pos.y+.2, m.pos.z, 0x7fe07f, 18, 0, 8); if (dist < 4.5 && Math.abs(dy) < 2){ hurtTarget(tg, m.dmg, dx/dist, dz/dist, m.def.name); } }
         if (m.hop <= 0){ m.vel.y = 9; m.hop = 1.5 + Math.random()*.5; m.inAir = true; }
       } else { mx = dx/dist*sp*1.7; mz = dz/dist*sp*1.7; }
       if (m.summon <= 0){ m.summon = 10; summonMinions(m, 'slime', 2); }
@@ -3622,7 +3665,7 @@ function updateBoss(m, dt, dx, dz, dist, dy){
       // 해골 장군: 거리를 두고 화살 3발, 해골 궁수를 불러요
       const dir = dist > 10 ? 1 : dist < 6 ? -1 : 0;
       mx = dx/dist*sp*dir; mz = dz/dist*sp*dir; if (dir) m.walk += dt*7;
-      if (m.skill <= 0 && dist < 22){ m.skill = 1.7; if (canSee(m)) for (const s of [-.18, 0, .18]) shootArrow(m, s); }
+      if (m.skill <= 0 && dist < 22){ m.skill = 1.7; if (canSee(m, tp)) for (const s of [-.18, 0, .18]) shootArrow(m, s, false, tp); }
       if (m.summon <= 0){ m.summon = 14; summonMinions(m, 'skeleton', 2); }
     } else {
       // 용암 골렘: 천천히 다가와 땅을 내려찍어 주변을 흔들어요
@@ -3630,7 +3673,7 @@ function updateBoss(m, dt, dx, dz, dist, dy){
       if (m.skill <= 0 && dist < 7){
         m.skill = 4.5;
         for (let k=0; k<24; k++){ const a = k/24*Math.PI*2, q = parts[partI++ % parts.length]; q.m.material.color.set(k%2 ? 0xff7a2a : 0xffd23a); q.m.visible = true; q.m.scale.setScalar(1.2); q.m.position.set(m.pos.x, m.pos.y+.2, m.pos.z); q.v.set(Math.cos(a)*9, 2, Math.sin(a)*9); q.life = .6; }
-        if (dist < 6.5 && player.onGround && Math.abs(dy) < 2){ hurtPlayer(m.dmg, dx/dist, dz/dist, `${m.def.name}의 땅 내려찍기`); player.kb.set(dx/dist*14, 0, dz/dist*14); }
+        if (dist < 6.5 && (!tg.me || player.onGround) && Math.abs(dy) < 2){ hurtTarget(tg, m.dmg, dx/dist, dz/dist, `${m.def.name}의 땅 내려찍기`); if (tg.me) player.kb.set(dx/dist*14, 0, dz/dist*14); }
       }
       if (m.summon <= 0){ m.summon = 16; summonMinions(m, 'golem', 1); }
     }
@@ -3644,7 +3687,7 @@ function updateBoss(m, dt, dx, dz, dist, dy){
   if (B === 0 && m.appear >= 1){ const s = m.onGround ? 1 : 1.12; m.g.scale.set(m.big/Math.sqrt(s), m.big*s, m.big/Math.sqrt(s)); }
   if (m.legs.length >= 2){ m.legs[0].rotation.x = Math.sin(m.walk)*.5; m.legs[1].rotation.x = -Math.sin(m.walk)*.5; }
   // 몸에 닿으면 피해 (해골 장군은 활만 써요)
-  if (alive && B !== 1 && dist < .9 + m.r && dy > -m.h && dy < 2 && m.cd <= 0){ m.cd = 1.3; hurtPlayer(m.dmg, dx/dist, dz/dist, m.def.name); }
+  if (alive && B !== 1 && dist < .9 + m.r && dy > -m.h && dy < 2 && m.cd <= 0){ m.cd = 1.3; hurtTarget(tg, m.dmg, dx/dist, dz/dist, m.def.name); }
 }
 // ---------- 전투: 무기 종류마다 공격 방식이 달라요 ----------
 let atkCd = 0;
@@ -3656,8 +3699,15 @@ function rollDmg(t){
   return {dmg: statDmg(t) * (crit ? 1.8 : 1), crit};
 }
 // 몬스터에게 피해 주기
-function damageMob(m, dmg, fx, fz, kbPow, crit){
+function damageMob(m, dmg, fx, fz, kbPow, crit, by){
   if (m.leaving || m.hp <= 0) return;
+  // 친구 화면의 몬스터는 방장 것이에요: 때린 걸 방장에게 알리고, 반짝임만 보여 줘요
+  if (m.remote){
+    sendHost({t:'hit', id:m.id, dmg, fx, fz, kb:kbPow, crit:crit ? 1 : 0});
+    m.flash = .2; burst(m.pos.x, m.pos.y+m.h/2, m.pos.z, crit ? 0xffd36e : m.def.col, crit ? 10 : 5, 1, 3);
+    return;
+  }
+  (m.hitters || (m.hitters = new Set())).add(by || 'host');
   m.hp -= dmg; m.flash = .2;
   const dx = m.pos.x-fx, dz = m.pos.z-fz, d = Math.hypot(dx,dz) || 1;
   const kb = (kbPow || 9) * (m.isBoss ? .15 : m.type === 'golem' ? .35 : 1);
@@ -3666,9 +3716,18 @@ function damageMob(m, dmg, fx, fz, kbPow, crit){
   if (crit) hintOnce('crit', '치명타! 행운 능력치와 단검은 치명타가 잘 터져요');
   if (m.hp <= 0) killMob(m);
 }
-// 몬스터를 물리쳤을 때 보상
+// 몬스터를 물리쳤을 때: 같이 때린 사람 모두 보상을 받아요 (보상은 각자 기기에서 계산해요)
 function killMob(m){
   const i = mobs.indexOf(m);
+  burst(m.pos.x, m.pos.y+m.h/2, m.pos.z, 0xffffff, m.isBoss ? 40 : 14, 2, m.isBoss ? 8 : 4);
+  if (i >= 0) removeMob(i);
+  if (m.isBoss){ bossDone = true; for (const o of mobs.slice()) if (!o.isBoss) o.leaving = .6; }
+  const hitters = m.hitters || new Set(['host']);
+  if (hitters.has('host')) mobLoot(m.type);
+  if (isHost()) for (const id of hitters) if (id !== 'host'){ const c = net.conns.get(id); if (c && c.open) try { c.send({t:'loot', type:m.type}); } catch(e){} }
+}
+function mobLoot(type){
+  const m = {type, def:MOB[type], isBoss:MOB[type].boss !== undefined};
   const got = [];
   // 난이도가 높을수록 전리품·코인·경험치가 많아요. 행운은 추가 전리품과 코인을 늘려요
   const T = tier(), luck = statOf('luk');
@@ -3684,8 +3743,6 @@ function killMob(m){
   coins += cn; got.push(`${fmt(cn)}코인`);
   const gx = Math.round(m.isBoss ? m.def.xp : MOB_XP[m.type] * T.xp);
   got.push(`경험치 +${gx}`);
-  burst(m.pos.x, m.pos.y+m.h/2, m.pos.z, 0xffffff, m.isBoss ? 40 : 14, 2, m.isBoss ? 8 : 4);
-  if (i >= 0) removeMob(i);
   if (m.isBoss){
     // 보스 전용 무기: 처음 잡으면 꼭, 그다음부턴 30% 확률
     const BW = BOSS_WEAPONS[m.def.boss];
@@ -3693,7 +3750,6 @@ function killMob(m){
     bossDone = true;
     toast(`보스 ${josa(m.def.name,'를','을')} 물리쳤어요!`);
     setTimeout(() => toast(got.join(', ')), 700);
-    for (const o of mobs.slice()) if (!o.isBoss) o.leaving = .6;
   } else toast(`${josa(m.def.name,'를','을')} 물리쳤다! ${got.join(', ')}`);
   gainXP(gx);
   scheduleSave();
@@ -4851,6 +4907,11 @@ function onHostData(conn, d){
     if (d.w === 'village') queueVillageSync(false);
   }
   else if (d.t === 'chat'){ const text = String(d.text).slice(0, 60); showBubble(p, text); toast(`${p.name}: ${text}`); sendAll({t:'chat', id, text}, id); }
+  else if (d.t === 'hit'){
+    // 친구가 몬스터를 때렸어요 (방장 몬스터에 진짜로 피해를 줘요)
+    const m = mobs.find(o => o.id === d.id);
+    if (m && curWorld === 'wild' && p.w === 'wild') damageMob(m, Math.min(+d.dmg || 0, 200), +d.fx, +d.fz, +d.kb || 6, !!d.crit, id);
+  }
   else if (d.t === 'needWild'){
     if (!worlds.wild){ const keepTier = wildTier; makeWild((Math.random()*1e9)|0, 0); wildTier = keepTier; }
     conn.send(Object.assign({t:'wild'}, wildInfo()));
@@ -4941,6 +5002,46 @@ function onGuestData(d){
     if (net.wantWild){ const how = net.wantWild; net.wantWild = null; portalTravel('wild', how); }
   }
   else if (d.t === 'bye') lostHost();
+  else if (d.t === 'mobs'){ if (curWorld === 'wild' && d.seed === wildSeed) syncMobs(d.l); else if (mobs.length) syncMobs([]); }
+  else if (d.t === 'arr'){ if (curWorld === 'wild' && d.seed === wildSeed) addArrow(new THREE.Vector3(...d.p), new THREE.Vector3(...d.v), !!d.mg, 0, '', true); }
+  else if (d.t === 'hurt'){ if (curWorld === 'wild') hurtPlayer(+d.n || 1, +d.kx || 0, +d.kz || 0, String(d.who || '몬스터')); }
+  else if (d.t === 'loot'){ if (MOB[d.type]) mobLoot(d.type); }
+}
+// ---------- 친구 화면의 몬스터: 방장이 보낸 모습 그대로 ----------
+// 한 줄: [번호, 종류, x, y, z, 바라보는 방향, 체력, 최대 체력, 맞음, 사라지는 중]
+function mobSnapshot(){
+  return mobs.map(m => [m.id, m.type, +m.pos.x.toFixed(2), +m.pos.y.toFixed(2), +m.pos.z.toFixed(2), +m.face.toFixed(2), Math.ceil(m.hp), m.max, m.flash > 0 ? 1 : 0, m.leaving > 0 ? 1 : 0]);
+}
+function syncMobs(list){
+  const seen_ = new Set();
+  for (const [id, type, x, y, z, face, mhp, max, flash, leaving] of list){
+    if (!MOB[type]) continue;
+    seen_.add(id);
+    let m = mobs.find(o => o.remote && o.id === id);
+    if (!m){ m = makeMob(type, {x, y: y - .05, z}, true); m.remote = true; m.id = id; m.to = new THREE.Vector3(x, y, z); }
+    m.to.set(x, y, z); m.face = face; m.hp = mhp; m.max = max;
+    if (flash) m.flash = .15;
+    if (leaving && !m.leaving) m.leaving = 1;
+  }
+  for (const m of mobs) if (m.remote && !seen_.has(m.id) && !m.leaving) m.leaving = .6;
+}
+function updateRemoteMobs(dt){
+  for (let i=mobs.length-1; i>=0; i--){
+    const m = mobs[i];
+    if (m.leaving){ m.leaving -= dt*1.5; m.g.scale.setScalar(Math.max(.01, m.leaving*m.big)); if (m.leaving <= 0){ removeMob(i); continue; } }
+    else if (m.appear < 1){ m.appear = Math.min(1, m.appear + dt*2); m.g.scale.setScalar(m.appear*m.big); }
+    const before = m.pos.clone();
+    if (m.to) m.pos.lerp(m.to, 1 - Math.exp(-dt*10));
+    const moved = Math.hypot(m.pos.x-before.x, m.pos.z-before.z);
+    m.walk += moved * 4;
+    m.g.position.copy(m.pos);
+    let df = m.face - m.g.rotation.y; df = Math.atan2(Math.sin(df), Math.cos(df)); m.g.rotation.y += df*Math.min(1, dt*8);
+    if (m.legs.length === 2 || m.legs.length === 3){ m.legs[0].rotation.x = Math.sin(m.walk)*.6; m.legs[1].rotation.x = -Math.sin(m.walk)*.6; }
+    if (m.flash > 0) m.flash -= dt;
+    const glow = m.flash > 0 ? 0xaa2222 : 0;
+    if (glow !== m.glow){ m.glow = glow; for (const mt of m.mats) mt.emissive.setHex(glow); }
+    m.g.updateMatrixWorld(true);
+  }
 }
 // 친구가 포탈이나 북쪽 문으로 야생에 갈 때: 방장의 야생 정보를 받아서 가요
 function guestGoWild(how){
@@ -4973,6 +5074,13 @@ function updateNet(dt){
   }
   if (isHost()){
     net.timeT -= dt; if (net.timeT <= 0){ net.timeT = 4; sendAll({t:'time', day, dayT}); }
+    // 몬스터 모습을 1초에 10번 보내요 (야생에 있을 때)
+    net.mobT = (net.mobT || 0) - dt;
+    if (net.mobT <= 0 && net.conns.size){
+      net.mobT = .1;
+      const l = curWorld === 'wild' ? mobSnapshot() : [];
+      if (l.length || net.mobsSent){ sendAll({t:'mobs', seed:wildSeed, l}); net.mobsSent = l.length > 0; }
+    }
     if (net.villageFull){ net.villageT -= dt; if (net.villageT <= 0){ net.villageFull = false; sendVillage(); } }
   }
 }

@@ -2499,7 +2499,7 @@ function renderStatus(){
   const need = xpNeed(level), pct = level >= MAX_LEVEL ? 100 : Math.floor(xp/need*100);
   const T = tier();
   let locTxt = curWorld === 'wild' ? (wildTier ? `섬 · ${T.short}` : '끝없는 야생') : '마을';
-  if (isGuest() && net.joined) locTxt = curWorld === 'wild' ? `${net.hostName}님의 야생` : `${net.hostName}님의 마을`;
+  if (isGuest() && net.joined) locTxt = escHtml(curWorld === 'wild' ? `${net.hostName}님의 야생` : `${net.hostName}님의 마을`);
   if (isGuest() && net.joined) goal = '<b>놀러 온 중</b> 방장의 땅 안에서 같이 짓고, 마을 문 밖으로 나가면 같은 야생으로 가요';
   else if (isHost() && net.conns.size) goal += `<br><b style="color:var(--leaf)">친구 ${net.conns.size}명과 함께하는 중</b>`;
   const html = `<div class="st-top"><span class="loc${curWorld==='wild'?' wild':''}" style="${curWorld==='wild' ? `background:${T.color}` : ''}">${locTxt}</span><span class="hp" aria-label="체력 ${hpI}/${MAXHP}">${hearts}</span></div>
@@ -4959,13 +4959,17 @@ function start(){
 // ============================================================
 const NET_PREFIX = 'blockvillage-room-';
 const NET_COLORS = ['#ff9fb8', '#9fdc8a', '#ffd36e', '#c7a6ff', '#ffb27a', '#7fd6e8', '#e8a08c'];
+// 친구에게서 받은 이름·색은 믿지 않고 깨끗하게 다듬어요 (이름 안에 코드를 넣어도 실행되지 않게)
+const escHtml = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+const cleanName = (s, def) => String(s == null ? '' : s).replace(/[\u0000-\u001f<>"'`&]/g, '').trim().slice(0, 10) || def;
+const cleanColor = c => /^#[0-9a-f]{6}$/i.test(String(c)) ? String(c) : '#7fb8ff';
 const net = {role:null, peer:null, conns:new Map(), host:null, room:null, id:null, hostName:'', players:new Map(),
   wild:null, wantWild:null, poseT:0, timeT:0, villageT:0, colorI:0};
 const isGuest = () => net.role === 'guest';
 const isHost = () => net.role === 'host';
 const online = () => !!net.role;
 const roomParam = new URLSearchParams(location.search).get('room');
-const myName = () => (settings.nick || '').trim() || '여행자';
+const myName = () => cleanName(settings.nick, '여행자');
 function loadPeer(){
   return new Promise((ok, no) => {
     if (window.Peer) return ok();
@@ -5000,6 +5004,7 @@ function drawTag(t, text, color, big){
 }
 function addPlayer(id, name, color){
   if (net.players.has(id)) return net.players.get(id);
+  name = cleanName(name, '친구'); color = cleanColor(color);
   const pm = makePlayerModel();
   pm.g.traverse(o => { if (o.material && o.material.color && o.material.color.getHex() === 0x7fb8ff) o.material.color.set(color); });
   const p = {id, name, color, w:'village', pos:new THREE.Vector3(32, 6, 21), to:new THREE.Vector3(32, 6, 21), yaw:0, walk:0, sel:0,
@@ -5188,7 +5193,7 @@ function takeVillage(d){
 }
 function onGuestData(d){
   if (d.t === 'welcome'){
-    net.joined = true; net.hostName = d.hostName;
+    net.joined = true; net.hostName = cleanName(d.hostName, '방장');
     if (fishing) endFishing();
     while (mobs.length) removeMob(0); while (bugs.length) removeBug(0);
     takeVillage(d);
@@ -5208,7 +5213,7 @@ function onGuestData(d){
   else if (d.t === 'leave') removePlayer(d.id);
   else if (d.t === 'p'){ const p = net.players.get(d.id) || addPlayer(d.id, d.name || '친구', d.color || '#7fb8ff'); setPose(p, d); }
   else if (d.t === 'edit') applyEdit(d);
-  else if (d.t === 'chat'){ const p = net.players.get(d.id); const name = p ? p.name : '친구'; if (p) showBubble(p, d.text); toast(`${name}: ${d.text}`); }
+  else if (d.t === 'chat'){ const p = net.players.get(d.id); const name = p ? p.name : '친구', text = String(d.text == null ? '' : d.text).slice(0, 60); if (p) showBubble(p, text); toast(`${name}: ${text}`); }
   else if (d.t === 'time'){ if (Math.abs(d.day*1 + d.dayT - (day + dayT)) > .002) { day = d.day; dayT = d.dayT; } }
   else if (d.t === 'village') takeVillage(d);
   else if (d.t === 'wild'){
@@ -5320,9 +5325,10 @@ $('btnChat').addEventListener('click', openChat);
 function renderNet(){
   $('btnChat').hidden = !online();
   if ($('net').hidden) return;
-  const who = [`<span><i style="background:#7fb8ff"></i>${isHost() || !online() ? myName() + ' (나)' : net.hostName + ' (방장)'}</span>`]
-    .concat([...net.players.values()].map(p => `<span><i style="background:${p.color}"></i>${p.name}${p.id === 'host' ? ' (방장)' : ''}</span>`));
-  if (isGuest()) who[0] = `<span><i style="background:#7fb8ff"></i>${myName()} (나)</span>`;
+  // 이름과 색은 escHtml·cleanColor를 거쳐서 글자로만 들어가요
+  const who = [`<span><i style="background:#7fb8ff"></i>${escHtml(isHost() || !online() ? myName() + ' (나)' : net.hostName + ' (방장)')}</span>`]
+    .concat([...net.players.values()].map(p => `<span><i style="background:${cleanColor(p.color)}"></i>${escHtml(p.name)}${p.id === 'host' ? ' (방장)' : ''}</span>`));
+  if (isGuest()) who[0] = `<span><i style="background:#7fb8ff"></i>${escHtml(myName())} (나)</span>`;
   let html = '';
   if (!online()){
     $('netState').textContent = '혼자 하는 중';
@@ -5333,7 +5339,7 @@ function renderNet(){
         <li>친구의 가방, 코인, 레벨은 친구 기기에 따로 저장돼요.</li>
         <li>내가 게임을 끄면 친구들도 연결이 끊겨요. 친구가 지은 것은 내 마을에 남아요.</li>
       </ul>
-      <label class="set-row"><span>내 이름</span><input id="netNick" type="text" maxlength="10" autocomplete="off" class="nick-input" value="${(settings.nick || '').replace(/"/g,'')}" placeholder="여행자"></label>
+      <label class="set-row"><span>내 이름</span><input id="netNick" type="text" maxlength="10" autocomplete="off" class="nick-input" value="${escHtml(settings.nick || '')}" placeholder="여행자"></label>
       <div class="row"><button class="btn primary" id="netHost">방 만들고 초대하기</button></div>`;
   } else if (isHost()){
     $('netState').textContent = net.peer && net.peer.open ? `친구 ${net.conns.size}명 접속 중` : '방 여는 중…';
@@ -5344,7 +5350,7 @@ function renderNet(){
       <div class="row" style="justify-content:flex-start"><button class="btn danger" id="netCloseRoom">방 닫기</button></div>`;
   } else {
     $('netState').textContent = net.joined ? `${net.hostName}님의 마을` : '연결 중…';
-    html = `<p>${net.hostName || '친구'}님의 마을에 놀러 와 있어요. 방장의 땅 안에서 같이 짓고, 마을 문 밖으로 나가면 같은 야생으로 가요. 내가 모은 것은 내 기기에 저장돼요.</p>
+    html = `<p>${escHtml(net.hostName || '친구')}님의 마을에 놀러 와 있어요. 방장의 땅 안에서 같이 짓고, 마을 문 밖으로 나가면 같은 야생으로 가요. 내가 모은 것은 내 기기에 저장돼요.</p>
       <div class="set-sec"><h3>같이 있는 사람</h3><div class="who-list">${who.join('')}</div></div>
       <div class="row" style="justify-content:flex-start"><button class="btn danger" id="netLeave">내 마을로 돌아가기</button></div>`;
   }
